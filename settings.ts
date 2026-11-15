@@ -465,9 +465,22 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
    */
   private renderAppearanceGroup(setting: Setting): void {
     setting.settingEl.addClass("mse-appearance-group");
+    // 自定义块占满整行：清掉默认的名称与描述，
+    // 标题由 `group.heading` 提供，说明文字由下面两个子 Setting 各自提供。
+    // 命令式路径是「heading 行 + 两个 slider 行」，这里保持一致。
+    setting.infoEl.empty();
     // 声明式路径下 display() 不会被调用，CSS 变量必须在这里初始化，
     // 否则 1.13+ 的用户拿不到自己设的透明度。
     this.applyOpacityVariables();
+
+    // 子标题「按钮外观」：命令式路径有（renderButtonsSection 里那一行
+    // setHeading），声明式路径此前**没有** —— 1.13+ 的用户看不到这一行，
+    // 两个透明度滑块直接顶在「按钮列表」下面，层级比 1.12 的用户少一层。
+    // 声明式 API 没有「组内子标题」这个概念，所以在块里自己画一行。
+    new Setting(setting.controlEl)
+      .setName(t("headingButtonAppearance"))
+      .setHeading()
+      .setClass("mse-settings-subheading");
 
     const bgSetting = new Setting(setting.controlEl)
       .setName(t("labelBgOpacity"))
@@ -581,6 +594,15 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
    */
   private renderButtonListBlock(setting: Setting): void {
     setting.setClass("mse-button-list-block");
+    // 自定义块要占满整行，所以清掉默认的名称与描述 ——
+    // 分组标题由 `group.heading` 提供（Obsidian 自己渲染成 <h3>），
+    // 说明文字画进正文区。命令式路径做的是同一件事
+    // （按钮列表那一节只画列表本身，标题是独立的 heading 行），
+    // 两条路径的可见内容因此一致。
+    //
+    // 少了这一步，1.13+ 的用户会同时看到「按钮列表」这个行名
+    // 和「拖拽排序…」这段说明，而 1.12 的用户只看得到后者。
+    setting.infoEl.empty();
     const container = setting.controlEl.createDiv({ cls: "mse-button-list-wrap" });
     // 让「重置」按钮能只刷新列表（声明式路径下 display() 不会被调用，
     // this.buttonListContainer 必须在渲染时登记）。

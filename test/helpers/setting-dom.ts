@@ -36,6 +36,14 @@ export class FakeEl {
 	/** 记录事件监听，便于断言「没有重复绑定」。 */
 	listeners: Record<string, number> = {};
 	text = "";
+	/**
+	 * 这个元素**直接**创建的可见内容。
+	 *
+	 * 为什么需要它：只断言「某条 Setting 行存在」是不够的 ——
+	 * 往容器里 `createEl` 画的内容对这类断言是隐形的。
+	 * 「两条渲染路径产出的用户可见文字是否一致」只能靠记录实际画出来的东西来断言。
+	 */
+	visible: Array<{ tag: string; text: string; cls: string }> = [];
 
 	constructor(public tag = "div") {}
 
@@ -53,7 +61,6 @@ export class FakeEl {
 		}
 		return el;
 	}
-
 	appendChild(child: FakeEl): FakeEl {
 		this.children.push(child);
 		return child;
@@ -62,19 +69,34 @@ export class FakeEl {
 	createDiv(opts?: unknown): FakeEl {
 		const el = this.applyOpts(new FakeEl("div"), opts);
 		this.appendChild(el);
+		this.recordVisible(el);
 		return el;
 	}
 
 	createSpan(opts?: unknown): FakeEl {
 		const el = this.applyOpts(new FakeEl("span"), opts);
 		this.appendChild(el);
+		this.recordVisible(el);
 		return el;
 	}
 
 	createEl(tag: string, opts?: unknown): FakeEl {
 		const el = this.applyOpts(new FakeEl(tag), opts);
 		this.appendChild(el);
+		this.recordVisible(el);
 		return el;
+	}
+
+	/**
+	 * 记录这个元素**直接**创建的可见内容。
+	 *
+	 * 记在**父元素**上 —— 因为「谁画了这行字」是父的事：
+	 * collectVisibleContent 从容器往下走时，会先收集容器自己记录的，
+	 * 再递归子元素。
+	 */
+	private recordVisible(el: FakeEl): void {
+		if (!el.text) return;
+		this.visible.push({ tag: el.tag, text: el.text, cls: el.classes.join(" ") });
 	}
 
 	addClass(cls: string): void {
@@ -153,12 +175,16 @@ export class FakeEl {
 	 * 关键：真实 Obsidian 的 `settingEl.empty()` 会**连带清掉 controlEl**
 	 * （controlEl 是 settingEl 的子节点），清掉之后往 controlEl 里画的内容
 	 * 不会出现在页面上。所以这里递归把子节点也标记为脱离。
+	 *
+	 * 同时清掉 `visible` —— 元素被清空后，它画出来的文字就不再出现在页面上，
+	 * 留着会���「用户看到的文字」多算一份。
 	 */
 	empty(): void {
 		const walk = (el: FakeEl) => {
 			el.attached = false;
 			for (const child of el.children) walk(child);
 			el.children.length = 0;
+			el.visible.length = 0;
 		};
 		walk(this);
 		this.attached = false;
