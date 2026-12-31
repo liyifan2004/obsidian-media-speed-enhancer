@@ -1,4 +1,4 @@
-import { Plugin } from "obsidian";
+import { Notice, Plugin } from "obsidian";
 import type { ButtonId, MediaSpeedEnhancerSettings } from "./settings";
 import { t } from "./i18n"; // P2-1: 类型单独 import，避免运行时循环依赖
 import {
@@ -50,7 +50,6 @@ const CLS = {
   anchorWrap: "mse-anchor-wrap", // v1.0.8+: anchor 容器 div（无样式）
   controlsWrap: "mse-controls-wrap", // v1.0.3+: anchor + toolbar 整体容器
   clusterLeft: "mse-cluster mse-cluster-left",
-  clusterRight: "mse-cluster mse-cluster-right",
   btn: "mse-btn",
   anchor: "mse-anchor",
   anchorSpeed: "mse-anchor-speed", // v1.0.9: speed 文本 span
@@ -202,6 +201,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
   /** 用于 onunload 遍历清理（WeakMap 不可迭代） */
   private allCleanups: Set<ToolbarCleanup> = new Set();
   private openMenu: OpenMenu | null = null;
+  /** 已跟踪的文档（主窗口 + 每个 popout 窗口），用于扫描与全局监听。 */
+  private readonly trackedDocuments: Set<Document> = new Set();
   /** v1.0.2: 轮询兜底 timer（启动后 30s 内每 2s 全量扫描一次，捕获 MutationObserver 漏掉的动态插入） */
   private pollingTimer: number | null = null;
   /** v1.0.36: 最近一次交互/播放的媒体，快捷键命令的作用目标 */
@@ -217,15 +218,6 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
   async onload(): Promise<void> {
     await this.loadSettings();
 
-    // 按钮外观（透明度）是**渲染层**的状态，写在插件加载时，
-    // 而不是等用户打开设置页才写。
-    //
-    // 2026-11-12 修复：此前这段逻辑在设置页里（display() 的末尾 +
-    // 滑块的 onChange）。两个后果：
-    //   - 用户没打开过设置页时，按钮透明度一律是 CSS 里的 fallback 值；
-    //   - Obsidian 1.13+ 完全不调用 display()，变量永远写不进去。
-    this.applyAppearance();
-
     this.addSettingTab(new MediaSpeedEnhancerSettingTab(this.app, this));
 
     // v1.0.36: 注册命令，让 4 个按钮均可绑定快捷键（作用目标 = 当前/最近使用的媒体）
@@ -237,10 +229,36 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       this.handleMutations(mutations);
     });
 
-    this.observer.observe(document.body, { childList: true, subtree: true });
+    const mainDoc =
+      this.app?.workspace?.containerEl?.ownerDocument ?? activeDocument;
+    this.trackDocument(mainDoc);
+
+    // 已经打开的 popout 窗口也要纳入跟踪
+    try {
+      this.app.workspace.iterateAllLeaves((leaf) => {
+        const doc = leaf.view?.containerEl?.ownerDocument;
+        if (doc) this.trackDocument(doc);
+      });
+    } catch {
+      /* 极少数环境没有 iterateAllLeaves，退化为只跟踪主窗口 */
+    }
+
+    // 后续打开的 popout 窗口：跟踪它的 document 并立即扫描
+    this.registerEvent(
+      this.app.workspace.on("window-open", (_workspaceWindow, win) => {
+        this.trackDocument(win.document);
+        this.applyAppearance();
+        this.scanAndInject(win.document.body);
+      })
+    );
+
+    // 按钮外观（透明度）是**渲染层**的状态，写在插件加载时，
+    // 而不是等用户打开设置页才写。必须先完成文档跟踪，
+    // 才能把 CSS 变量写到主窗口与已打开的 popout 窗口。
+    this.applyAppearance();
 
     const wsContainer = this.app?.workspace?.containerEl;
-    if (wsContainer && wsContainer !== document.body) {
+    if (wsContainer && wsContainer !== mainDoc.body) {
       try {
         this.observer.observe(wsContainer, {
           childList: true,
@@ -251,10 +269,24 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       }
     }
 
-    this.scanAndInject(document.body);
+    for (const doc of this.trackedDocuments) {
+      this.scanAndInject(doc.body);
+    }
 
     // v1.0.2: 启动轮询兜底，捕获 MutationObserver 漏掉的动态媒体插入
     this.startPollingFallback();
+  }
+
+  /** 把某个文档纳入跟踪：监听 body 的 DOM 变化。 */
+  private trackDocument(doc: Document): void {
+    if (this.trackedDocuments.has(doc)) return;
+    this.trackedDocuments.add(doc);
+    if (!this.observer || !doc.body) return;
+    try {
+      this.observer.observe(doc.body, { childList: true, subtree: true });
+    } catch {
+      /* 文档已销毁等情况：忽略 */
+    }
   }
 
   onunload(): void {
@@ -292,11 +324,16 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     this.allCleanups.clear();
 
     // v1.0.40: 清理祖先容器上的溢出/定位工具类（styles.css 定义，替代 inline style）
-    for (const el of fishAll(
-      `.${CLS.ancestorOverflowVisible}, .${CLS.ancestorRelative}`
-    )) {
-      el.removeClasses([CLS.ancestorOverflowVisible, CLS.ancestorRelative]);
+    for (const doc of this.trackedDocuments) {
+      for (const el of Array.from(
+        doc.querySelectorAll(
+          `.${CLS.ancestorOverflowVisible}, .${CLS.ancestorRelative}`
+        )
+      )) {
+        el.removeClasses([CLS.ancestorOverflowVisible, CLS.ancestorRelative]);
+      }
     }
+    this.trackedDocuments.clear();
   }
 
   /**
@@ -374,11 +411,15 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
    * 避免「插件加载时写一次、设置页又写一次、两边算法不一样」。
    */
   applyAppearance(): void {
-    applyOpacityVariables(
-      document.documentElement.style,
-      this.settings.buttonOpacity,
-      this.settings.buttonHoverOpacity
-    );
+    const docs = new Set<Document>(this.trackedDocuments);
+    docs.add(activeDocument);
+    for (const doc of docs) {
+      applyOpacityVariables(
+        doc.documentElement.style,
+        this.settings.buttonOpacity,
+        this.settings.buttonHoverOpacity
+      );
+    }
   }
 
   // ------------------------------------------------------------------
@@ -446,7 +487,9 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
   private findMediaBySrc(oldEl: HTMLMediaElement): HTMLMediaElement | null {
     const src = oldEl.currentSrc || oldEl.src;
     if (!src) return null;
-    const all = document.querySelectorAll<HTMLMediaElement>("audio, video");
+    const all = oldEl.ownerDocument.querySelectorAll<HTMLMediaElement>(
+      "audio, video"
+    );
     for (const cand of Array.from(all)) {
       if (cand !== oldEl && cand.isConnected && cand.currentSrc === src) {
         return cand;
@@ -549,6 +592,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       await next.play();
     } catch (e) {
       console.warn("[media-speed-enhancer] sequential next play failed:", e);
+      // 移动端看不到控制台：用户主动开启的顺序播放失败时必须可见
+      new Notice(t("errSequentialPlay"));
     }
   }
 
@@ -603,13 +648,15 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     // 清除 injectedMap，让所有 media 可重新注入
     // (WeakMap 条目通过重新 set 覆盖)
 
-    // 重新注入
-    const allMedia = document.querySelectorAll<HTMLMediaElement>("audio, video");
-    for (const el of Array.from(allMedia)) {
-      try {
-        this.tryInject(el);
-      } catch (e) {
-        console.warn("[media-speed-enhancer] inject error:", e);
+    // 重新注入（主窗口 + 所有 popout 窗口）
+    for (const doc of this.trackedDocuments) {
+      const allMedia = doc.querySelectorAll<HTMLMediaElement>("audio, video");
+      for (const el of Array.from(allMedia)) {
+        try {
+          this.tryInject(el);
+        } catch (e) {
+          console.warn("[media-speed-enhancer] inject error:", e);
+        }
       }
     }
   }
@@ -642,12 +689,14 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
    * 用于轮询兜底和 refreshAllToolbars 重新注入路径。
    */
   private scanAllMedia(): void {
-    const allMedia = document.querySelectorAll<HTMLMediaElement>("audio, video");
-    for (const el of Array.from(allMedia)) {
-      try {
-        this.tryInject(el);
-      } catch (e) {
-        console.warn("[media-speed-enhancer] scanAllMedia error:", e);
+    for (const doc of this.trackedDocuments) {
+      const allMedia = doc.querySelectorAll<HTMLMediaElement>("audio, video");
+      for (const el of Array.from(allMedia)) {
+        try {
+          this.tryInject(el);
+        } catch (e) {
+          console.warn("[media-speed-enhancer] scanAllMedia error:", e);
+        }
       }
     }
   }
@@ -823,8 +872,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       "audio-container",
       "media-embed",
     ];
-    const doc = mediaEl.ownerDocument ?? document;
-    const view = doc.defaultView ?? window;
+    const doc = mediaEl.ownerDocument ?? activeDocument;
+    const view = doc.defaultView ?? activeWindow;
     let el: HTMLElement | null = mediaEl.parentElement;
     let depth = 0;
     while (el && el !== doc.body && depth < 12) {
@@ -1062,6 +1111,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     btn.setAttribute("aria-label", t("ariaAnchor"));
     btn.setAttribute("aria-haspopup", "menu");
     btn.setAttribute("aria-expanded", "false");
+    btn.setAttribute("data-tooltip-position", "top");
 
     // v1.0.9: 合并 speed 文本 + 下拉图标到一个圆角矩形按钮
     const speedSpan = btn.createSpan({ cls: CLS.anchorSpeed });
@@ -1107,7 +1157,9 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
    */
   private applyGlobalRate(rate: number, excludeEl: HTMLMediaElement): void {
     window.setTimeout(() => {
-      const all = document.querySelectorAll<HTMLMediaElement>("audio, video");
+      const all = excludeEl.ownerDocument.querySelectorAll<HTMLMediaElement>(
+        "audio, video"
+      );
       for (const el of Array.from(all)) {
         if (el === excludeEl) continue;
         if (el.playbackRate === rate) continue;
@@ -1134,6 +1186,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       : t("skipFwdBtn", { n: this.settings.skipSeconds });
     // v1.0.8: 只用 aria-label 避免双 tooltip
     btn.setAttribute("aria-label", label);
+    btn.setAttribute("data-tooltip-position", "top");
     // "前进 10s" = "后退 10s" 图形水平镜像
     btn.appendChild(buildIcon(ICON_REWIND_10, { flipX: !isBack }));
 
@@ -1171,6 +1224,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     btn.type = "button";
     // v1.0.8: 只用 aria-label（避免原生+自定义双 tooltip）
     btn.setAttribute("aria-label", t("ariaTempSpeed"));
+    btn.setAttribute("data-tooltip-position", "top");
     btn.appendChild(buildIcon(ICON_HOLD_SPEED));
 
     let holding = false;
@@ -1244,9 +1298,10 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     }
     bag.add(btn, "contextmenu", onContextMenu);
 
-    // document 兜底监听
-    bag.add(document, "pointerup", docUpHandler);
-    bag.add(document, "pointercancel", docUpHandler);
+    // 媒体所在文档的兜底监听（popout 窗口里是它自己的 document）
+    const ownerDocument = mediaEl.ownerDocument;
+    bag.add(ownerDocument, "pointerup", docUpHandler);
+    bag.add(ownerDocument, "pointercancel", docUpHandler);
 
     return {
       btn,
@@ -1269,6 +1324,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     const btn = createEl("button", { cls: `${CLS.btn} ${CLS.playPause}` });
     btn.type = "button";
     btn.setAttribute("aria-label", t("ariaPlayPause"));
+    btn.setAttribute("data-tooltip-position", "top");
 
     const renderIcon = () => {
       btn.empty();
@@ -1322,6 +1378,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     // P1-2: cleanups 数组先声明，供后续各阶段统一收集监听器移除函数
     const cleanups: Array<() => void> = [];
 
+    const anchorDocument = anchorBtn.ownerDocument;
+    const anchorWindow = anchorDocument.defaultView ?? activeWindow;
     const menu = createDiv({ cls: CLS.menu });
     menu.setAttribute("role", "menu");
     menu.id = `mse-menu-${Date.now().toString(36)}-${Math.random()
@@ -1381,13 +1439,13 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       }
     }
 
-    document.body.appendChild(menu);
+    anchorDocument.body.appendChild(menu);
 
-    // 定位
+    // 定位（使用 anchor 所在窗口的视口尺寸，避免 popout 菜单飘到屏幕另一处）
     const rect = anchorBtn.getBoundingClientRect();
     const menuRect = menu.getBoundingClientRect();
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
+    const vw = anchorWindow.innerWidth;
+    const vh = anchorWindow.innerHeight;
 
     let top = rect.bottom + 4;
     let left = rect.left;
@@ -1401,8 +1459,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     }
     if (left < 8) left = 8;
 
-    menu.style.top = `${top + window.scrollY}px`;
-    menu.style.left = `${left + window.scrollX}px`;
+    menu.style.top = `${top + anchorWindow.scrollY}px`;
+    menu.style.left = `${left + anchorWindow.scrollX}px`;
 
     // 1) 菜单自身的 contextmenu 抑制
     const onMenuCtx = (e: Event) => e.preventDefault();
@@ -1490,16 +1548,16 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     const setupDocListeners = () => {
       // 防御性：可能已被新的菜单/closeMenu 覆盖
       if (this.openMenu?.menu !== menu) return;
-      document.addEventListener("pointerdown", onDocPointer, true);
-      document.addEventListener("contextmenu", onDocPointer, true);
-      document.addEventListener("keydown", onDocKey, true);
+      anchorDocument.addEventListener("pointerdown", onDocPointer, true);
+      anchorDocument.addEventListener("contextmenu", onDocPointer, true);
+      anchorDocument.addEventListener("keydown", onDocKey, true);
       docListenersAttached = true;
 
       cleanups.push(() => {
         if (!docListenersAttached) return;
-        document.removeEventListener("pointerdown", onDocPointer, true);
-        document.removeEventListener("contextmenu", onDocPointer, true);
-        document.removeEventListener("keydown", onDocKey, true);
+        anchorDocument.removeEventListener("pointerdown", onDocPointer, true);
+        anchorDocument.removeEventListener("contextmenu", onDocPointer, true);
+        anchorDocument.removeEventListener("keydown", onDocKey, true);
       });
     };
     const timer = window.setTimeout(setupDocListeners, 0);

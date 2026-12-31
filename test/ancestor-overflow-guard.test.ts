@@ -68,35 +68,37 @@ function makePlugin(): MediaSpeedEnhancerPlugin {
 
 const originalWindow = globalThis.window;
 const originalDocument = globalThis.document;
+const globalsRecord = globalThis as unknown as Record<string, unknown>;
+const originalActiveWindow = globalsRecord.activeWindow;
+const originalActiveDocument = globalsRecord.activeDocument;
 
-function installDomStubs(): void {
-  Object.defineProperty(globalThis, "document", {
+const fakeWindow = {
+  getComputedStyle(el: FakeElement) {
+    return styles.get(el) ?? { overflowY: "visible", position: "static" };
+  },
+};
+const fakeDocument = { body, defaultView: fakeWindow };
+
+function setGlobal(name: string, value: unknown): void {
+  Object.defineProperty(globalThis, name, {
     configurable: true,
     writable: true,
-    value: { body },
-  });
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    writable: true,
-    value: {
-      getComputedStyle(el: FakeElement) {
-        return styles.get(el) ?? { overflowY: "visible", position: "static" };
-      },
-    },
+    value,
   });
 }
 
+function installDomStubs(): void {
+  setGlobal("document", fakeDocument);
+  setGlobal("window", fakeWindow);
+  setGlobal("activeDocument", fakeDocument);
+  setGlobal("activeWindow", fakeWindow);
+}
+
 afterEach(() => {
-  Object.defineProperty(globalThis, "document", {
-    configurable: true,
-    writable: true,
-    value: originalDocument,
-  });
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    writable: true,
-    value: originalWindow,
-  });
+  setGlobal("document", originalDocument);
+  setGlobal("window", originalWindow);
+  setGlobal("activeDocument", originalActiveDocument);
+  setGlobal("activeWindow", originalActiveWindow);
 });
 
 function runAncestorVisibility(mediaEl: FakeElement): void {
