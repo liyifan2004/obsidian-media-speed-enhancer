@@ -184,12 +184,15 @@
 /* ---------------------------------------------------------------------------
    Anchor：当前倍速 + 下拉图标
    --------------------------------------------------------------------------- */
-.mse-anchor {
-  /* anchor 48px 宽（含 12px chevron，触控目标 ≥ 44×44） */
+/* 用 .mse-btn.mse-anchor 提高特异性：anchor 同时带 .mse-btn，
+ * 否则后面的 .mse-btn { width: 44px } 会以同特异性后加载胜出，
+ * 把 48px 的 anchor 压回 44px。 */
+.mse-btn.mse-anchor {
+  /* anchor 48px 宽（含 12px chevron 与左右内边距，触控目标 ≥ 44×44） */
   width: var(--mse-anchor-width, 48px);
   min-width: var(--mse-anchor-width, 48px);
   max-width: var(--mse-anchor-width, 48px);
-  padding: 0;
+  padding: 0 4px;
   font-weight: 500;
   font-size: 11px;
   font-variant-numeric: tabular-nums;
@@ -204,6 +207,7 @@
 .mse-anchor-icon {
   display: inline-flex;
   align-items: center;
+  flex-shrink: 0;
   opacity: 0.55;
   width: 12px;
   height: 12px;
@@ -293,9 +297,11 @@
   z-index: var(--layer-menu, 65);
   min-width: 88px;
   max-width: 140px;
-  max-height: 360px;
+  /* 回退上限；showAdjustMenu 会按视口可用高度写入 inline max-height */
+  max-height: calc(100vh - 16px);
   overflow-y: auto;
-  padding: 3px 0;
+  overscroll-behavior: contain;
+  padding: 6px 0;
   border-radius: 6px;
   background: var(--background-primary, #1e1e1e);
   border: 1px solid var(--background-modifier-border, rgba(127,127,127,0.18));
@@ -451,6 +457,37 @@
 .mse-button-list-block .setting-item-control {
   justify-content: flex-start;
   width: 100%;
+}
+
+/*
+ * 「按钮外观」自定义块：render 回调往 outer Setting 的 controlEl 里塞了
+ * 三行 Setting（子标题 + 两个透明度滑块）。controlEl 默认是横向 flex，
+ * 三行会被并排成多列，把信息列挤成孤字换行。这里改为纵向铺满。
+ */
+.mse-appearance-group {
+  display: block;
+}
+.mse-appearance-group > .setting-item-info {
+  display: none;
+}
+.mse-appearance-group > .setting-item-control {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 0;
+  width: 100%;
+}
+.mse-appearance-group > .setting-item-control > .setting-item {
+  box-sizing: border-box;
+  width: 100%;
+}
+.mse-appearance-group > .setting-item-control > .setting-item .setting-item-info {
+  flex: 1 1 auto;
+  min-width: 180px;
+}
+.mse-appearance-group > .setting-item-control > .setting-item .setting-item-control {
+  flex: 0 0 auto;
 }
 
 .mse-button-order-list {

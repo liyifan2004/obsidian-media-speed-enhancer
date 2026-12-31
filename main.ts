@@ -1441,23 +1441,39 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
 
     anchorDocument.body.appendChild(menu);
 
-    // 定位（使用 anchor 所在窗口的视口尺寸，避免 popout 菜单飘到屏幕另一处）
+    // 定位（使用 anchor 所在窗口的视口尺寸，避免 popout 菜单飘到屏幕另一处）。
+    //
+    // 先按视口高度给菜单设置 max-height（CSS 里只留视口回退值）：
+    // 15 个默认倍速 × 44px 行高 ≈ 690px，旧的固定 max-height: 360px
+    // 会把行从中间裁断，且 overlay 滚动条不可见时看起来像「不能滚」。
+    // 现在只要视口放得下就完整显示全部条目；放不下才滚动（overflow-y:auto），
+    // 最后一项连同底部内边距都能滚到。
     const rect = anchorBtn.getBoundingClientRect();
-    const menuRect = menu.getBoundingClientRect();
     const vw = anchorWindow.innerWidth;
     const vh = anchorWindow.innerHeight;
+    const VIEWPORT_MARGIN = 8;
+    const MENU_GAP = 4;
+    menu.style.maxHeight = `${Math.max(80, vh - VIEWPORT_MARGIN * 2)}px`;
+    const menuRect = menu.getBoundingClientRect();
 
-    let top = rect.bottom + 4;
+    let top = rect.bottom + MENU_GAP;
+    if (top + menuRect.height > vh - VIEWPORT_MARGIN) {
+      const above = rect.top - MENU_GAP - menuRect.height;
+      if (above >= VIEWPORT_MARGIN) {
+        top = above;
+      } else {
+        // 上下都放不下：在视口内夹住，保证菜单整体不出屏
+        top = Math.max(
+          VIEWPORT_MARGIN,
+          Math.min(top, vh - VIEWPORT_MARGIN - menuRect.height)
+        );
+      }
+    }
     let left = rect.left;
-
-    if (top + menuRect.height > vh - 8) {
-      top = rect.top - menuRect.height - 4;
-      if (top < 8) top = Math.max(8, vh - menuRect.height - 8);
+    if (left + menuRect.width > vw - VIEWPORT_MARGIN) {
+      left = Math.max(VIEWPORT_MARGIN, vw - VIEWPORT_MARGIN - menuRect.width);
     }
-    if (left + menuRect.width > vw - 8) {
-      left = Math.max(8, vw - menuRect.width - 8);
-    }
-    if (left < 8) left = 8;
+    if (left < VIEWPORT_MARGIN) left = VIEWPORT_MARGIN;
 
     menu.style.top = `${top + anchorWindow.scrollY}px`;
     menu.style.left = `${left + anchorWindow.scrollX}px`;
