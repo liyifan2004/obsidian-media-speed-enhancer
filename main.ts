@@ -77,6 +77,7 @@ const ICON_REWIND_10 =
   "M11.99 5V1l-5 5 5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6h-2c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z";
 const ICON_HOLD_SPEED = "M4 18l8.5-6L4 6v12zM13 6v12l8.5-6L13 6z";
 const ICON_CHECK = "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
+const ICON_CHEVRON_DOWN = "M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z";
 
 // v1.0.13: 播放/暂停图标（两态切换）
 const ICON_PLAY = "M8 5v14l11-7z";
@@ -863,8 +864,17 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     // 这样 hover 任一都能触发展开动画
     const controlsWrap = createDiv({ cls: CLS.controlsWrap });
 
+    // 触摸设备没有 hover：自动隐藏会让四个按钮永远唤不出，
+    // 因此触摸设备（无 hover 能力）无视 toolbarAutoHide，常驻展开。
+    const view = container.ownerDocument.defaultView ?? window;
+    const supportsHover =
+      typeof view.matchMedia === "function"
+        ? view.matchMedia("(hover: hover)").matches
+        : true;
+    const autoHide = this.settings.toolbarAutoHide && supportsHover;
+
     // 统一使用“工具栏自动隐藏”控制展开行为，避免与“始终展开”重复。
-    if (!this.settings.toolbarAutoHide) {
+    if (!autoHide) {
       controlsWrap.classList.add("mse-always-expand");
     }
 
@@ -936,17 +946,26 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     // 2. 同时设置 audio margin-left 到目标值（CSS transition 同步启动）
     // 3. transition 完全由 CSS 控制（都在 0.25s 同一 easing）
 
-    const ANCHOR_WIDTH = 40;
-    const GAP = 4;
-    const PADDING_LEFT = 4;
-    const RIGHT_GAP = 4;
+    // 尺寸从 .mse-container 的 CSS 变量读取（styles.css 是唯一事实来源），
+    // 避免 JS 与 CSS 各写一套数字 —— 窄屏曾把按钮缩到 36px，
+    // 而 JS 仍按 40px 计算，导致工具栏盖住原生控制条或留下空白。
+    const computed = view.getComputedStyle(container);
+    const readPx = (name: string, fallback: number): number => {
+      const value = Number.parseFloat(computed.getPropertyValue(name));
+      return Number.isFinite(value) ? value : fallback;
+    };
+    const BUTTON_SIZE = readPx("--mse-btn-size", 44);
+    const ANCHOR_WIDTH = readPx("--mse-anchor-width", 48);
+    const GAP = readPx("--mse-gap", 4);
+    const PADDING_LEFT = readPx("--mse-wrap-padding", 4);
+    const RIGHT_GAP = readPx("--mse-right-gap", 4);
 
     // 只按实际创建的按钮计算展开宽度；关闭的按钮不会留下空白占位。
     const computeToolbarWidth = () => {
       const buttonCount = orderedEnabled.length;
       return buttonCount === 0
         ? 0
-        : buttonCount * ANCHOR_WIDTH + (buttonCount - 1) * GAP;
+        : buttonCount * BUTTON_SIZE + (buttonCount - 1) * GAP;
     };
 
     const computeWrapWidth = (toolbarWidth: number) => {
@@ -966,18 +985,33 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       setAudioPosition(computeWrapWidth(toolbarWidth));
     };
 
-    if (!this.settings.toolbarAutoHide) {
+    if (!autoHide) {
       setExpanded(true);
     } else {
       setExpanded(false);
     }
 
-    // 自动隐藏关闭时常驻展开；开启时仅 hover 控件组展开。
+    // 自动隐藏关闭（或触摸设备）时常驻展开；
+    // 桌面开启自动隐藏时：mouse hover 展开，另外触摸/笔按下也能展开，
+    // 点击控件组外部时收起（混合设备上触摸没有 mouseleave）。
+    const doc = container.ownerDocument;
     const onWrapEnter = () => setExpanded(true);
     const onWrapLeave = () => setExpanded(false);
-    if (this.settings.toolbarAutoHide) {
+    const onWrapPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") return;
+      setExpanded(true);
+    };
+    const onDocPointerDown = (e: PointerEvent) => {
+      if (e.pointerType === "mouse") return;
+      const target = e.target as Node | null;
+      if (target && controlsWrap.contains(target)) return;
+      setExpanded(false);
+    };
+    if (autoHide) {
       controlsWrap.addEventListener("mouseenter", onWrapEnter);
       controlsWrap.addEventListener("mouseleave", onWrapLeave);
+      controlsWrap.addEventListener("pointerdown", onWrapPointerDown);
+      doc.addEventListener("pointerdown", onDocPointerDown, true);
     }
 
     const cleanupEntry: ToolbarCleanup = {
@@ -991,6 +1025,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
           // v1.0.25: 清理 inline style 和事件监听
           controlsWrap.removeEventListener("mouseenter", onWrapEnter);
           controlsWrap.removeEventListener("mouseleave", onWrapLeave);
+          controlsWrap.removeEventListener("pointerdown", onWrapPointerDown);
+          doc.removeEventListener("pointerdown", onDocPointerDown, true);
           controlsWrap.style.removeProperty("width");
           toolbar.style.removeProperty("width");
           mediaEl.style.removeProperty("margin-left");
@@ -1025,12 +1061,16 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     btn.type = "button";
     btn.setAttribute("aria-label", t("ariaAnchor"));
     btn.setAttribute("aria-haspopup", "menu");
+    btn.setAttribute("aria-expanded", "false");
 
     // v1.0.9: 合并 speed 文本 + 下拉图标到一个圆角矩形按钮
     const speedSpan = btn.createSpan({ cls: CLS.anchorSpeed });
     speedSpan.setText(`${formatRate(mediaEl.playbackRate)}×`);
 
-    // v1.0.17: 移除 chevron 下拉图标（让 anchor 真正变成宽矩形）
+    // 恢复下拉 chevron：让「这里能点开菜单」有可见线索（rules 39）
+    const iconSpan = btn.createSpan({ cls: CLS.anchorIcon });
+    iconSpan.appendChild(buildIcon(ICON_CHEVRON_DOWN, { size: 12 }));
+
     const renderSpeed = () => {
       speedSpan.textContent = `${formatRate(mediaEl.playbackRate)}×`;
     };
@@ -1308,10 +1348,11 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       for (const speed of speeds) {
         const item = createEl("button", { cls: CLS.menuItem });
         item.type = "button";
-        item.setAttribute("role", "menuitem");
+        item.setAttribute("role", "menuitemradio");
         item.tabIndex = -1; // 让 menu 容器成为 tab 焦点，方向键管理
 
         const isCurrent = isCurrentRate(currentRate, speed);
+        item.setAttribute("aria-checked", String(isCurrent));
         if (isCurrent) item.classList.add(CLS.menuItemActive);
 
         const checkSpan = item.createSpan({ cls: CLS.menuCheck });
@@ -1474,6 +1515,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       // requestAnimationFrame 避免与 focus 流程竞争
       window.requestAnimationFrame(() => {
         try {
+          focusTarget.scrollIntoView({ block: "nearest" });
           focusTarget.focus();
         } catch {
           /* ignore */
