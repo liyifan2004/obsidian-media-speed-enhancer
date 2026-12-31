@@ -807,8 +807,10 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
   }
 
   /**
-   * v1.0.1 hotfix: 强制祖先链上 Obsidian 媒体相关容器的 overflow: visible，
-   * 否则工具栏会被父级 overflow:hidden 裁剪。
+   * v1.0.1 hotfix: 放开会裁剪工具栏的媒体嵌入容器（overflow: hidden / clip）。
+   * 滚动容器（overflow-y: auto / scroll）一律跳过 —— 阅读视图的
+   * `.markdown-preview-view.markdown-rendered` 正是滚动容器，被改成
+   * overflow: visible 后整页无法滚动（issue #1）。
    * 同步强制 position: relative，确保 absolute 定位有参照。
    * v1.0.40: 改用 CSS 工具类（styles.css）实现，不再写 inline style。
    */
@@ -819,18 +821,23 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       "video-container",
       "audio-container",
       "media-embed",
-      "view-content",
-      "markdown-rendered",
     ];
+    const doc = mediaEl.ownerDocument ?? document;
+    const view = doc.defaultView ?? window;
     let el: HTMLElement | null = mediaEl.parentElement;
     let depth = 0;
-    while (el && el !== document.body && depth < 12) {
+    while (el && el !== doc.body && depth < 12) {
       const cls = (el.className && typeof el.className === "string") ? el.className : "";
       if (cls && targetClassSubstrings.some((sub) => cls.includes(sub))) {
-        el.addClass(CLS.ancestorOverflowVisible);
-        const computedPos = window.getComputedStyle(el).position;
-        if (computedPos === "static") {
-          el.addClass(CLS.ancestorRelative);
+        const computed = view.getComputedStyle(el);
+        const overflowY = computed.overflowY;
+        if (overflowY !== "auto" && overflowY !== "scroll") {
+          if (overflowY === "hidden" || overflowY === "clip") {
+            el.addClass(CLS.ancestorOverflowVisible);
+          }
+          if (computed.position === "static") {
+            el.addClass(CLS.ancestorRelative);
+          }
         }
       }
       el = el.parentElement;
