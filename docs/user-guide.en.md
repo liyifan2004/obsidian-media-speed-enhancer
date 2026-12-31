@@ -23,7 +23,7 @@ Extras:
 
 Once enabled, every `<audio>` / `<video>` element embedded in the vault (Markdown embeds, Live Preview, Canvas, etc.) automatically gets the toolbar.
 
-- The toolbar is **auto-hidden** by default: it expands when the mouse enters the controls area and collapses to the current-speed badge when the mouse leaves.
+- The toolbar is **auto-hidden** by default: on desktop it expands when the mouse enters the controls area and collapses to the current-speed badge when the mouse leaves. Touch devices have no hover, so the toolbar stays expanded there.
 - Turn off **Auto-hide toolbar** in settings to keep it always expanded.
 
 ## Settings
@@ -34,14 +34,14 @@ Open Obsidian → Settings → Media Speed Enhancer:
 
 | Setting | Description | Default |
 | --- | --- | --- |
-| Buttons | Drag to reorder, tick to enable: skip back / skip forward / hold-to-speed / play-pause | first 3 on |
+| Buttons | Drag or use ↑ / ↓ to reorder, tick to enable: skip back / skip forward / hold-to-speed / play-pause | first 3 on |
 | Button background opacity | 0 = transparent, 100 = solid | `6` |
 | Button hover opacity | Background opacity while hovered | `16` |
 | Temporary speed | playbackRate while the hold-to-speed button is pressed, 0.25–4.0 | `2.0` |
 | Custom speed list | One number per line (0.25–4.0); duplicates removed, sorted ascending | 0.5 … 3.0 preset |
 | Global speed sync | Sync speed changes to all open media | off |
 | Skip back / forward seconds | Seconds jumped by the skip buttons, 1–60 | `5` |
-| Auto-hide toolbar | Expand buttons on hover only | on |
+| Auto-hide toolbar | Desktop: expand on hover. Touch devices (no hover): always expanded | on |
 | Minimum duration filter | Only inject buttons into media longer than N seconds | off (`30`) |
 | Auto-play next | Play the next audio in the same note when the current one ends | off |
 | Switch chime | 660 Hz chime on auto-advance | on |

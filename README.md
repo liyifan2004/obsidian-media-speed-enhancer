@@ -43,7 +43,7 @@
 
 手动安装：从 [最新版本](https://github.com/liyifan2004/obsidian-media-speed-enhancer/releases/latest) 下载 `main.js`、`manifest.json`、`styles.css`，放入 `.obsidian/plugins/media-speed-enhancer/` 后重新加载 Obsidian。
 
-兼容性：Obsidian 1.5.0+（桌面 + 移动端均可）。
+兼容性：Obsidian 1.13.0+（桌面 + 移动端均可）。
 
 ## 使用方法
 

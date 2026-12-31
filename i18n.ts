@@ -1,8 +1,8 @@
-import { moment } from "obsidian";
+import { getLanguage } from "obsidian";
 
 /**
  * i18n：按 Obsidian UI 语言返回文案。
- * moment.locale() 返回 Obsidian 当前界面语言（"en"、"zh-cn" 等），
+ * getLanguage() 返回 Obsidian 当前界面语言（"en"、"zh-CN" 等），
  * 插件自动跟随，无需用户在设置里再选一次。
  */
 
@@ -64,6 +64,7 @@ const en = {
 	headingCompat: "Compatibility",
 	labelTouch: "Touch optimization",
 	descTouch: "Use pointer events for touch screens; when off, only mousedown/mouseup are bound.",
+	errSequentialPlay: "Could not play the next audio. Play it manually.",
 	errNotANumber: "Enter a number.",
 	errOutOfRange: "Must be between {min} and {max}.",
 };
@@ -125,6 +126,7 @@ const zh: Record<keyof typeof en, string> = {
 	headingCompat: "兼容性",
 	labelTouch: "启用触摸优化",
 	descTouch: "使用 pointer events 适配触屏；关闭时仅绑 mousedown/mouseup。",
+	errSequentialPlay: "无法自动播放下一个音频，请手动播放。",
 	errNotANumber: "请输入数字。",
 	errOutOfRange: "必须在 {min} 与 {max} 之间。",
 };
@@ -137,7 +139,7 @@ const localeMap: Record<string, Partial<typeof en>> = {
 
 /** 取当前语言文案；支持 {name} 形式的变量插值。 */
 export function t(key: keyof typeof en, vars?: Record<string, string | number>): string {
-	const loc = moment.locale();
+	const loc = getLanguage().toLowerCase();
 	const dict = localeMap[loc] ?? localeMap[loc.split("-")[0]] ?? en;
 	let s: string = dict[key] ?? en[key];
 	if (vars) {

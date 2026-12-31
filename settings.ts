@@ -3,7 +3,6 @@ import {
   PluginSettingTab,
   Setting,
   SliderComponent,
-  requireApiVersion,
   type SettingDefinitionItem,
 } from "obsidian";
 import { t } from "./i18n";
@@ -132,27 +131,15 @@ export const DEFAULT_SETTINGS: MediaSpeedEnhancerSettings = {
  *  4. 工具栏   - 自动隐藏 / 最短时长过滤
  *  5. 兼容性   - 触摸优化
  *
- * ## 两个渲染器，一份 schema
+ * ## 唯一渲染路径：声明式设置
  *
- *   - {@link getSettingDefinitions} —— 声明式 API，Obsidian 1.13+ 用。
- *     除了渲染设置，还把每一项登记进 Obsidian 的**设置搜索**
- *     （1.13+ 的用户在设置里搜「倍速」能直接定位到本插件）。
- *     没有它，本插件的设置在 1.13+ 的搜索里**完全不出现** ——
- *     Obsidian 商店审查把这条列为 Warning。
- *   - {@link display} —— 命令式 fallback，给 Obsidian 1.5.0–1.12
- *     （本插件的 minAppVersion）用，那些版本没有声明式 API。
- *
- * 1.13+ 一旦 getSettingDefinitions() 返回非空数组，Obsidian 就不再走 display()，
- * 两者不会重复渲染。与同 fleet 的 obsidian-folio 同一套模式。
+ * 本插件 minAppVersion 为 1.13.0，设置页只走 {@link getSettingDefinitions} ——
+ * 声明式 API 除了渲染设置，还把每一项登记进 Obsidian 的设置搜索。
+ * 命令式 `display()` 路径已删除（它只为旧版本存在）。
  */
 export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
   private readonly plugin: MediaSpeedEnhancerPlugin;
-  private customSpeedsDraft: string = "";
 
-  // 引用：在 renderSpeedSection / renderSkipSection 里赋值，
-  // 用于根据按钮开关切换 enabled/disabled 状态。
-  private tempSpeedSetting: Setting | null = null;
-  private skipSecondsSetting: Setting | null = null;
   // 按钮列表容器引用：用于"还原默认"时仅刷新列表，不重渲染整页。
   private buttonListContainer: HTMLElement | null = null;
 
@@ -176,17 +163,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
    * `searchable: false` 用在「按钮列表」上：它是一个可拖拽的自定义渲染块，
    * 没有单一名称可搜，让它进搜索反而会匹配出噪声。
    *
-   * ## 「按钮列表」为什么必须在这里
+   * ## 「按钮列表」为什么是一个自定义 render 块
    *
-   * Obsidian 1.13+ 一旦本方法返回非空数组，就**完全不再调用 `display()`**。
-   * 所以命令式路径里才有的能力，必须在声明式路径里也有一份，否则
-   * 1.13+ 的用户根本看不到它 —— 这是「1.13+ 有、旧版没有」的
-   * 最隐蔽一种：旧版用户能用，新版用户不能用。
-   *
-   * 2026-11-12 实测发现并修复：按钮列表（拖拽排序 + 勾选启用）此前
-   * **只存在于命令式路径**，1.13+ 的用户完全无法启用/禁用按钮、
-   * 也无法调整顺序。修法是把它作为 `render` 自定义块挂进声明式定义，
-   * 两条路径共用同一个 {@link renderButtonList} 实现。
+   * 按钮列表（排序 + 勾选启用）没有单一名称可搜，所以 `searchable: false`，
+   * 作为 `render` 自定义块挂进声明式定义，由 {@link renderButtonList} 绘制。
    */
   getSettingDefinitions(): SettingDefinitionItem[] {
     return [
@@ -433,11 +413,11 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
       await this.plugin.refreshAllToolbars();
     }
 
-    // 声明式路径（1.13+）：两个父开关会改变子项的 disabled 谓词。
+    // 两个父开关会改变子项的 disabled 谓词：
     // enableMinDuration → 最短时长秒数；enableSequentialPlay → 切换提示音。
     // 不刷新的话，关掉父开关后子项仍然可编辑。
     if (key === "enableMinDuration" || key === "enableSequentialPlay") {
-      this.refreshDeclarativeStates();
+      this.refreshDomState();
     }
   }
 
@@ -469,13 +449,9 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     // 标题由 `group.heading` 提供，说明文字由下面两个子 Setting 各自提供。
     // 命令式路径是「heading 行 + 两个 slider 行」，这里保持一致。
     setting.infoEl.empty();
-    // 声明式路径下 display() 不会被调用，CSS 变量必须在这里初始化，
-    // 否则 1.13+ 的用户拿不到自己设的透明度。
+    // CSS 变量必须在渲染时初始化，否则用户拿不到自己设的透明度。
     this.applyOpacityVariables();
 
-    // 子标题「按钮外观」：命令式路径有（renderButtonsSection 里那一行
-    // setHeading），声明式路径此前**没有** —— 1.13+ 的用户看不到这一行，
-    // 两个透明度滑块直接顶在「按钮列表」下面，层级比 1.12 的用户少一层。
     // 声明式 API 没有「组内子标题」这个概念，所以在块里自己画一行。
     new Setting(setting.controlEl)
       .setName(t("headingButtonAppearance"))
@@ -509,24 +485,6 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     );
   }
 
-  display(): void {
-    const { containerEl } = this;
-    containerEl.empty();
-
-    // 不要在这里放 `setName("Media Speed Enhancer").setHeading()` ——
-    // Obsidian 商店审查明确要求「设置标题里不要重复插件名」：
-    // 设置页顶部已经显示插件名，再写一遍既冗余，也会让审查不通过（1.0.42 被下架）。
-    // 各分组的标题由 renderXxxSection 自己的 heading 提供。
-
-    this.renderButtonsSection(containerEl);
-    this.renderSpeedSection(containerEl);
-    this.renderSkipSection(containerEl);
-    this.renderToolbarSection(containerEl);
-    this.renderCompatSection(containerEl);
-
-    this.applyOpacityVariables();
-  }
-
   /**
    * 把当前透明度设置写进 CSS 变量。
    *
@@ -538,55 +496,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     this.plugin.applyAppearance();
   }
 
-  // ===========================================================================
-  // 1) 按钮
-  // ===========================================================================
-  private renderButtonsSection(root: HTMLElement): void {
-    new Setting(root)
-      .setName(t("headingButtons"))
-      .setHeading()
-      .setClass("mse-settings-heading");
-
-    // 容器化列表：刷新列表（拖拽排序 / 还原默认）只清空容器，不影响 slider。
-    this.buttonListContainer = root.createDiv({ cls: "mse-button-list-wrap" });
-    this.renderButtonList(this.buttonListContainer);
-
-    new Setting(root)
-      .setName(t("headingButtonAppearance"))
-      .setHeading()
-      .setClass("mse-settings-subheading");
-
-    this.renderOpacitySlider(
-      root,
-      t("labelBgOpacity"),
-      t("descBgOpacity"),
-      this.plugin.settings.buttonOpacity,
-      "buttonOpacity",
-      (v) => {
-        this.plugin.settings.buttonOpacity = v;
-        this.applyOpacityVariables();
-      }
-    );
-
-    this.renderOpacitySlider(
-      root,
-      t("labelHoverOpacity"),
-      t("descHoverOpacity"),
-      this.plugin.settings.buttonHoverOpacity,
-      "buttonHoverOpacity",
-      (v) => {
-        this.plugin.settings.buttonHoverOpacity = v;
-        this.applyOpacityVariables();
-      }
-    );
-  }
-
   /**
    * 声明式路径里的「按钮列表」自定义块。
    *
-   * 与命令式路径共用 {@link renderButtonList} —— 两条路径不各自实现一遍，
-   * 否则迟早漂移。这正是本缺陷的成因：命令式有、声明式没有，
-   * 结果 1.13+ 的用户完全无法启用/禁用按钮、也无法调整顺序。
+   * 列表实现集中在 {@link renderButtonList}。
    *
    * 内容画进 `setting.controlEl`，不是 `setting.settingEl`：
    * Obsidian 的 Setting 结构是 `settingEl > (infoEl, controlEl)`，
@@ -596,16 +509,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     setting.setClass("mse-button-list-block");
     // 自定义块要占满整行，所以清掉默认的名称与描述 ——
     // 分组标题由 `group.heading` 提供（Obsidian 自己渲染成 <h3>），
-    // 说明文字画进正文区。命令式路径做的是同一件事
-    // （按钮列表那一节只画列表本身，标题是独立的 heading 行），
-    // 两条路径的可见内容因此一致。
-    //
-    // 少了这一步，1.13+ 的用户会同时看到「按钮列表」这个行名
-    // 和「拖拽排序…」这段说明，而 1.12 的用户只看得到后者。
+    // 说明文字画进正文区的 footer 行。
     setting.infoEl.empty();
     const container = setting.controlEl.createDiv({ cls: "mse-button-list-wrap" });
-    // 让「重置」按钮能只刷新列表（声明式路径下 display() 不会被调用，
-    // this.buttonListContainer 必须在渲染时登记）。
+    // 让「重置」按钮能只刷新列表（container 必须在渲染时登记）。
     this.buttonListContainer = container;
     this.renderButtonList(container);
   }
@@ -749,11 +656,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
             if (this.buttonListContainer) {
               this.renderButtonList(this.buttonListContainer);
             }
-            this.refreshDependentSettingStates();
-            // 声明式路径（1.13+）：按钮开关会改变若干 control 的 disabled 谓词，
+            // 按钮开关会改变若干 control 的 disabled 谓词，
             // 必须让框架重新求值。不调用的话，「按住倍速」关掉后
             // 「临时倍速」这一项仍然是可编辑的。
-            this.refreshDeclarativeStates();
+            this.refreshDomState();
           })
       );
     // 隐藏 footer 的左侧文字由 CSS 完成（.mse-footer-row .setting-item-info），
@@ -775,10 +681,8 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     await this.plugin.saveSettings();
     await this.plugin.refreshAllToolbars();
     this.applyButtonRowState(row, toggle.checked);
-    // 联动：相关设置项的可用状态
-    this.refreshDependentSettingStates();
-    // 声明式路径（1.13+）：重新求值各 control 的 disabled 谓词。
-    this.refreshDeclarativeStates();
+    // 重新求值各 control 的 disabled 谓词（按钮开关会改变若干子项可用性）。
+    this.refreshDomState();
   }
 
   /**
@@ -836,359 +740,6 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     });
   }
 
-  /**
-   * 同步"按钮依赖项"（临时倍速、后退/前进秒数、最短时长秒数）的
-   * enabled / disabled 视觉状态。供按钮开关变化时调用。
-   */
-  private refreshDependentSettingStates(): void {
-    const holdEnabled = !!this.plugin.settings.enabledButtons.holdSpeed;
-    this.tempSpeedSetting?.setDisabled(!holdEnabled);
-
-    const skipAnyEnabled =
-      !!this.plugin.settings.enabledButtons.skipBack ||
-      !!this.plugin.settings.enabledButtons.skipForward;
-    this.skipSecondsSetting?.setDisabled(!skipAnyEnabled);
-
-    // 最短时长秒数 = enableMinDuration 子项；也按 disabled 处理。
-    const minEnabled = !!this.plugin.settings.enableMinDuration;
-    this.minDurationSetting?.setDisabled(!minEnabled);
-
-    // v1.0.38: 切换音频提示音 = enableSequentialPlay 子项。
-    const seqEnabled = !!this.plugin.settings.enableSequentialPlay;
-    this.seqToneSetting?.setDisabled(!seqEnabled);
-  }
-
-  /**
-   * 声明式路径（Obsidian 1.13+）的状态刷新。
-   *
-   * 1.13+ 的设置树由框架持有，改了状态要让它自己重新求值：
-   * `refreshDomState()` 重新求值各 control 的 `disabled` 谓词
-   * （官方 d.ts：「Call this from a render callback's onChange ... after
-   * mutating state that other settings' predicates depend on」）。
-   *
-   * 按钮开关只影响 disabled 谓词，不影响结构，所以用 refreshDomState 就够；
-   * 按钮顺序变了会改变列表的渲染内容，交给 refreshAllToolbars 重建工具栏，
-   * 列表本身由 renderButtonList 重画。
-   *
-   * `requireApiVersion` 是 Obsidian 官方的运行时特性探测 ——
-   * 低于 1.13.0 的版本没有这个方法，调用会抛错。
-   */
-  private refreshDeclarativeStates(): void {
-    if (requireApiVersion("1.13.0")) {
-      this.refreshDomState();
-    }
-  }
-
-  // ===========================================================================
-  // 2) 倍速
-  // ===========================================================================
-  private renderSpeedSection(root: HTMLElement): void {
-    new Setting(root)
-      .setName(t("headingSpeed"))
-      .setHeading()
-      .setClass("mse-settings-heading");
-
-    const speedSetting = new Setting(root)
-      .setName(t("labelTempSpeed"))
-      .setDesc(t("descTempSpeed"));
-
-    speedSetting.addText((text) => {
-      text.setValue(String(this.plugin.settings.tempSpeed))
-        .onChange(async (value) => {
-          // 归一化走 src/speed.ts 的纯函数（被单测覆盖），
-          // 不在这里另写一份内联校验 —— 两套逻辑必然漂移。
-          const num = normalizeTempSpeed(value, DEFAULT_SETTINGS.tempSpeed);
-          if (num !== this.plugin.settings.tempSpeed) {
-            this.plugin.settings.tempSpeed = num;
-            await this.plugin.saveSettings();
-          }
-        });
-      text.inputEl.type = "number";
-      text.inputEl.min = String(SPEED_MIN);
-      text.inputEl.max = String(SPEED_MAX);
-      text.inputEl.step = "0.25";
-    });
-
-    speedSetting.addExtraButton((btn) =>
-      btn
-        .setIcon("rotate-ccw")
-        .setTooltip(t("resetTooltip"))
-        .onClick(async () => {
-          this.plugin.settings.tempSpeed = DEFAULT_SETTINGS.tempSpeed;
-          await this.plugin.saveSettings();
-          // 直接更新输入框值，避免 this.display() 触发滚动复位
-          const input = speedSetting.controlEl.querySelector<HTMLInputElement>(
-            "input[type='number']"
-          );
-          if (input) input.value = String(DEFAULT_SETTINGS.tempSpeed);
-        })
-    );
-
-    this.tempSpeedSetting = speedSetting;
-    this.refreshDependentSettingStates();
-
-    this.customSpeedsDraft = formatCustomSpeeds(
-      this.plugin.settings.customSpeeds
-    );
-    const speedsSetting = new Setting(root)
-      .setName(t("labelCustomSpeeds"))
-      .setDesc(
-        t("descCustomSpeeds", { min: SPEED_MIN, max: SPEED_MAX })
-      );
-
-    speedsSetting.addTextArea((text) => {
-      text.setValue(this.customSpeedsDraft);
-      text.onChange((value) => {
-        this.customSpeedsDraft = value;
-      });
-      text.inputEl.addEventListener("blur", () => {
-        const parsed = parseCustomSpeeds(this.customSpeedsDraft);
-        this.plugin.settings.customSpeeds = parsed;
-        void this.plugin.saveSettings();
-        const normalized = formatCustomSpeeds(parsed);
-        this.customSpeedsDraft = normalized;
-        if (text.inputEl.value !== normalized) {
-          text.setValue(normalized);
-        }
-      });
-      text.inputEl.rows = 10;
-      text.inputEl.cols = 28;
-      text.inputEl.addClass("mse-textarea");
-    });
-
-    speedsSetting.addExtraButton((btn) =>
-      btn
-        .setIcon("rotate-ccw")
-        .setTooltip(t("resetTooltip"))
-        .onClick(async () => {
-          this.plugin.settings.customSpeeds = [...DEFAULT_CUSTOM_SPEEDS];
-          await this.plugin.saveSettings();
-          const ta = speedsSetting.controlEl.querySelector<HTMLTextAreaElement>(
-            "textarea"
-          );
-          if (ta) ta.value = formatCustomSpeeds(DEFAULT_CUSTOM_SPEEDS);
-          this.customSpeedsDraft = formatCustomSpeeds(DEFAULT_CUSTOM_SPEEDS);
-        })
-    );
-
-    new Setting(root)
-      .setName(t("labelGlobalSync"))
-      .setDesc(t("descGlobalSync"))
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.globalSync)
-          .onChange(async (value) => {
-            this.plugin.settings.globalSync = value;
-            await this.plugin.saveSettings();
-            await this.plugin.refreshAllToolbars();
-          })
-      );
-  }
-
-  // ===========================================================================
-  // 3) 跳转
-  // ===========================================================================
-  private renderSkipSection(root: HTMLElement): void {
-    new Setting(root)
-      .setName(t("headingSkip"))
-      .setHeading()
-      .setClass("mse-settings-heading");
-
-    const skipSetting = new Setting(root)
-      .setName(t("labelSkipSeconds"))
-      .setDesc(t("descSkipSeconds"));
-
-    skipSetting.addText((text) => {
-      text.setValue(String(this.plugin.settings.skipSeconds))
-        .onChange(async (value) => {
-          // 同上：归一化走被单测覆盖的纯函数。
-          const num = normalizeSkipSeconds(value, DEFAULT_SETTINGS.skipSeconds);
-          if (num !== this.plugin.settings.skipSeconds) {
-            this.plugin.settings.skipSeconds = num;
-            await this.plugin.saveSettings();
-            // v1.0.35: 立即重建所有工具栏，按钮 label 会用新 skipSeconds
-            await this.plugin.refreshAllToolbars();
-          }
-        });
-      text.inputEl.type = "number";
-      text.inputEl.min = String(SKIP_MIN);
-      text.inputEl.max = String(SKIP_MAX);
-      text.inputEl.step = "1";
-    });
-
-    skipSetting.addExtraButton((btn) =>
-      btn
-        .setIcon("rotate-ccw")
-        .setTooltip(t("resetTooltip"))
-        .onClick(async () => {
-          this.plugin.settings.skipSeconds = DEFAULT_SETTINGS.skipSeconds;
-          await this.plugin.saveSettings();
-          await this.plugin.refreshAllToolbars();
-          const input = skipSetting.controlEl.querySelector<HTMLInputElement>(
-            "input[type='number']"
-          );
-          if (input) input.value = String(DEFAULT_SETTINGS.skipSeconds);
-        })
-    );
-
-    this.skipSecondsSetting = skipSetting;
-    this.refreshDependentSettingStates();
-  }
-
-  // ===========================================================================
-  // 4) 工具栏
-  // ===========================================================================
-  private minDurationSetting: Setting | null = null;
-  /** v1.0.38: 顺序播放的"切换音频提示音"开关，未启用顺序播放时禁用 */
-  private seqToneSetting: Setting | null = null;
-
-  private renderToolbarSection(root: HTMLElement): void {
-    new Setting(root)
-      .setName(t("headingToolbar"))
-      .setHeading()
-      .setClass("mse-settings-heading");
-
-    new Setting(root)
-      .setName(t("labelAutoHide"))
-      .setDesc(
-        t("descAutoHide")
-      )
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.toolbarAutoHide)
-          .onChange(async (value) => {
-            this.plugin.settings.toolbarAutoHide = value;
-            await this.plugin.saveSettings();
-            await this.plugin.refreshAllToolbars();
-          })
-      );
-
-    const minDurationToggleSetting = new Setting(root)
-      .setName(t("labelMinDuration"))
-      .setDesc(t("descMinDuration"));
-
-    minDurationToggleSetting.addToggle((toggle) =>
-      toggle
-        .setValue(this.plugin.settings.enableMinDuration)
-        .onChange(async (value) => {
-          this.plugin.settings.enableMinDuration = value;
-          await this.plugin.saveSettings();
-          await this.plugin.refreshAllToolbars();
-          this.refreshDependentSettingStates();
-        })
-    );
-
-    const minDurationSetting = new Setting(root)
-      .setName(t("labelMinDurationSeconds"))
-      .setDesc(t("descMinDurationSeconds"));
-
-    minDurationSetting.addText((text) => {
-      text.setValue(String(this.plugin.settings.minDurationSeconds))
-        .onChange(async (value) => {
-          // 同上：归一化走被单测覆盖的纯函数。
-          const num = normalizeMinDurationSeconds(
-            value,
-            DEFAULT_SETTINGS.minDurationSeconds
-          );
-          if (num !== this.plugin.settings.minDurationSeconds) {
-            this.plugin.settings.minDurationSeconds = num;
-            await this.plugin.saveSettings();
-          }
-        });
-      text.inputEl.type = "number";
-      text.inputEl.min = String(MIN_DURATION_MIN);
-      text.inputEl.max = String(MIN_DURATION_MAX);
-      text.inputEl.step = "1";
-    });
-
-    minDurationSetting.addExtraButton((btn) =>
-      btn
-        .setIcon("rotate-ccw")
-        .setTooltip(t("resetTooltip"))
-        .onClick(async () => {
-          this.plugin.settings.minDurationSeconds = DEFAULT_SETTINGS.minDurationSeconds;
-          await this.plugin.saveSettings();
-          const input =
-            minDurationSetting.controlEl.querySelector<HTMLInputElement>(
-              "input[type='number']"
-            );
-          if (input) input.value = String(DEFAULT_SETTINGS.minDurationSeconds);
-        })
-    );
-
-    this.minDurationSetting = minDurationSetting;
-
-    // v1.0.38: 顺序播放（同一 Markdown 笔记里的音频自动连播）
-    new Setting(root)
-      .setName(t("labelAutoPlayNext"))
-      .setDesc(t("descAutoPlayNext"))
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.enableSequentialPlay)
-          .onChange(async (value) => {
-            this.plugin.settings.enableSequentialPlay = value;
-            await this.plugin.saveSettings();
-            this.refreshDependentSettingStates();
-          })
-      );
-
-    const seqToneSetting = new Setting(root)
-      .setName(t("labelSwitchChime"))
-      .setDesc(t("descSwitchChime"));
-
-    seqToneSetting.addToggle((toggle) =>
-      toggle
-        .setValue(this.plugin.settings.sequentialPlayTone)
-        .onChange(async (value) => {
-          this.plugin.settings.sequentialPlayTone = value;
-          await this.plugin.saveSettings();
-        })
-    );
-
-    seqToneSetting.addExtraButton((btn) =>
-      btn
-        .setIcon("rotate-ccw")
-        .setTooltip(t("resetTooltip"))
-        .onClick(async () => {
-          this.plugin.settings.sequentialPlayTone =
-            DEFAULT_SETTINGS.sequentialPlayTone;
-          await this.plugin.saveSettings();
-          const input =
-            seqToneSetting.controlEl.querySelector<HTMLInputElement>(
-              "input[type='checkbox']"
-            );
-          if (input) input.checked = DEFAULT_SETTINGS.sequentialPlayTone;
-        })
-    );
-
-    this.seqToneSetting = seqToneSetting;
-
-    this.refreshDependentSettingStates();
-  }
-
-  // ===========================================================================
-  // 5) 兼容性
-  // ===========================================================================
-  private renderCompatSection(root: HTMLElement): void {
-    new Setting(root)
-      .setName(t("headingCompat"))
-      .setHeading()
-      .setClass("mse-settings-heading");
-
-    new Setting(root)
-      .setName(t("labelTouch"))
-      .setDesc(t("descTouch"))
-      .addToggle((toggle) =>
-        toggle
-          .setValue(this.plugin.settings.enableTouchOptimization)
-          .onChange(async (value) => {
-            this.plugin.settings.enableTouchOptimization = value;
-            await this.plugin.saveSettings();
-            await this.plugin.refreshAllToolbars();
-          })
-      );
-  }
-
   // ===========================================================================
   // 工具：滑块
   // ===========================================================================
@@ -1196,10 +747,9 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
   /**
    * 往一个已存在的 Setting 上挂透明度滑块 + 还原按钮。
    *
-   * 抽出来的原因：命令式路径（Obsidian 1.5–1.12）需要**新建**一个 Setting，
-   * 声明式路径（1.13+）拿到的是框架已经建好的 Setting ——
+   * 声明式路径拿到的是框架已经建好的 Setting ——
    * 在它的 controlEl 里再 new 一个 Setting 会造成嵌套布局。
-   * 两条路径共用同一份「滑块 + 还原」逻辑，行为才不会漂移。
+   * 所以把滑块挂到现成的 Setting 上，而不是新建。
    */
   private attachOpacitySlider(
     setting: Setting,
@@ -1232,18 +782,5 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     // 初始值已由 addSlider 回调内的 setValue(initial) 设置
   }
 
-  /** 命令式路径：新建 Setting 并挂上透明度滑块 */
-  private renderOpacitySlider(
-    root: HTMLElement,
-    name: string,
-    desc: string,
-    initial: number,
-    settingKey: "buttonOpacity" | "buttonHoverOpacity",
-    onChange: (value: number) => void
-  ): void {
-    const setting = new Setting(root)
-      .setName(name)
-      .setDesc(desc);
-    this.attachOpacitySlider(setting, initial, settingKey, onChange);
-  }
+
 }
