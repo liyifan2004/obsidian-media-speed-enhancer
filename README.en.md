@@ -43,7 +43,7 @@ In Obsidian, open **Settings → Community plugins → Browse**, search for `Med
 
 Manual installation: download `main.js`, `manifest.json` and `styles.css` from the [latest release](https://github.com/liyifan2004/obsidian-media-speed-enhancer/releases/latest), drop them into `.obsidian/plugins/media-speed-enhancer/`, then reload Obsidian.
 
-Compatibility: Obsidian 1.5.0+ (desktop and mobile).
+Compatibility: Obsidian 1.13.0+ (desktop and mobile).
 
 ## Usage
 

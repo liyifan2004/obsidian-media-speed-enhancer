@@ -1,6 +1,6 @@
 {
   "name": "media-speed-enhancer",
-  "version": "1.0.45",
+  "version": "1.0.46",
   "description": "Obsidian 插件：在原生 HTML5 播放器上叠加 10s 跳转、按住倍速、自定义倍速切换按钮",
   "main": "main.js",
   "scripts": {
@@ -28,7 +28,7 @@
     "@types/node": "^22.20.5",
     "esbuild": "^0.28.2",
     "eslint": "^9.39.5",
-    "eslint-plugin-obsidianmd": "^0.4.2",
+    "eslint-plugin-obsidianmd": "^0.6.0",
     "obsidian": "^1.13.1",
     "stylelint": "^17.16.0",
     "stylelint-config-obsidianmd": "^0.1.0",

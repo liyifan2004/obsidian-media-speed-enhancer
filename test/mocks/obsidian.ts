@@ -303,15 +303,13 @@ export function setApiVersion(version: string): void {
 }
 
 /**
- * moment 桩：i18n.ts 用 `moment.locale()` 取当前界面语言。
+ * getLanguage 桩：i18n.ts 用 `getLanguage()` 取当前界面语言。
  *
  * 桩默认返回 "en"；测试需要中文文案时可以调用 `setLocale()`。
  */
-export const moment = {
-	locale(): string {
-		return currentLocale;
-	},
-};
+export function getLanguage(): string {
+	return currentLocale;
+}
 
 let currentLocale = "en";
 

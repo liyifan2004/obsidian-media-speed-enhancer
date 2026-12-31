@@ -32,7 +32,6 @@ import {
 import { t } from "../i18n";
 import type MediaSpeedEnhancerPlugin from "../main";
 import { FakeSetting } from "./helpers/setting-dom";
-import { setApiVersion } from "./mocks/obsidian";
 import { applyOpacityVariables } from "../src/appearance";
 
 /** 造一个设置页，plugin 只提供 settings + saveSettings + refreshAllToolbars */
@@ -93,7 +92,7 @@ function findItem(
   return undefined;
 }
 
-describe("声明式 / 命令式 能力对等", () => {
+describe("声明式设置守卫", () => {
   it("「按钮列表」（拖拽排序 + 勾选启用）在声明式路径里必须存在", () => {
     // 2026-11-12 修复的真实缺陷：按钮列表此前只存在于命令式路径。
     // 1.13+ 的用户因此无法启用/禁用任何按钮、也无法调整顺序。
@@ -238,36 +237,42 @@ describe("声明式 / 命令式 能力对等", () => {
     expect(disabledFn()).toBe(false);
   });
 
-  it("旧版 Obsidian（无声明式 API）不会调用 refreshDomState", () => {
-    // 低于 1.13.0 的版本没有 refreshDomState / update。
-    // 插件在旧版上改设置时不能去调这些方法，否则抛错。
-    setApiVersion("1.12.3");
-    try {
-      const { tab } = makeTab();
-      let called = 0;
-      (tab as unknown as { refreshDomState: () => void }).refreshDomState =
-        () => {
-          called += 1;
-        };
-
-      (
-        tab as unknown as { refreshDeclarativeStates?: () => void }
-      ).refreshDeclarativeStates?.();
-      expect(called).toBe(0);
-    } finally {
-      setApiVersion("1.13.0");
-    }
-  });
-
-  it("新版 Obsidian 会请求框架重新求值 disabled 谓词", () => {
+  it("父开关变化会请求框架重新求值 disabled 谓词", async () => {
     const { tab } = makeTab();
     let called = 0;
     (tab as unknown as { refreshDomState: () => void }).refreshDomState =
       () => {
         called += 1;
       };
-    (tab as unknown as { refreshDeclarativeStates?: () => void })
-      .refreshDeclarativeStates?.();
+    await tab.setControlValue("enableMinDuration", true);
+    expect(called).toBe(1);
+  });
+
+  it("按钮开关变化会请求框架重新求值 disabled 谓词", async () => {
+    const { tab } = makeTab();
+    let called = 0;
+    (tab as unknown as { refreshDomState: () => void }).refreshDomState =
+      () => {
+        called += 1;
+      };
+    // onButtonToggleChanged 是私有方法，直接走真实入口（render 按钮列表的勾选框）
+    await (
+      tab as unknown as {
+        onButtonToggleChanged: (
+          id: string,
+          toggle: { checked: boolean },
+          row: {
+            classList: {
+              toggle: (cls: string, force?: boolean) => void;
+            };
+          }
+        ) => Promise<void>;
+      }
+    ).onButtonToggleChanged(
+      "holdSpeed",
+      { checked: false },
+      { classList: { toggle() {} } }
+    );
     expect(called).toBe(1);
   });
 });

@@ -54,11 +54,6 @@ export default defineConfig([
 				},
 			},
 		},
-		rules: {
-			// 示例插件的占位类名。本插件用自己的前缀（mse-），
-			// 但规则本身仍要检查「有没有抄模板里的名字」。
-			"obsidianmd/sample-names": "off",
-		},
 	},
 
 	{

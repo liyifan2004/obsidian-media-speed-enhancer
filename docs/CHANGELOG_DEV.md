@@ -5,6 +5,32 @@
 本仓库已发布到 1.0.44（44 个版本），此前一直没有开发记录文件。本文件从 git 历史反推补齐，
 只收录有长期价值的条目；纯样式微调、图标替换等一次性调整不逐条记录。
 
+## 2026-12-31 修复阅读模式卡死（issue #1）+ 无障碍 / 移动端补齐 + minAppVersion 1.13.0
+
+**线上故障根因**：阅读视图滚动容器 `.markdown-preview-view.markdown-rendered`
+被 `ensureAncestorsVisible` 的类名子串匹配命中，加上 `.mse-ancestor-overflow-visible`；
+插件样式用类名重复把特异性抬到 (0,2,0) 写 `overflow: visible`，压过宿主的
+`overflow-y: auto`，阅读视图失去滚动能力。
+修法：只对 `overflow-y` 为 `hidden` / `clip` 的媒体嵌入容器放开；滚动容器
+（`auto` / `scroll`）与宿主最外层容器一律跳过。新增 `test/ancestor-overflow-guard.test.ts`。
+
+**minAppVersion 1.5.0 → 1.13.0**：删除命令式 `display()` 设置路径（约 500 行）
+与 `requireApiVersion` 版本守卫；`i18n` 改用 `getLanguage()`；
+`versions.json` 登记 `1.0.46: 1.13.0`；README 标明最低 Obsidian 1.13.0。
+
+**无障碍 / 移动端**：
+- 按钮 44×44、anchor 48×48、菜单项 min-height 44px；窄屏不再缩小
+- 按钮尺寸集中到 `.mse-container` 的 CSS 变量，JS 读取同一组变量计算宽度
+- 按钮排序新增可聚焦的上移 / 下移按钮（键盘 / 触摸可用，拖拽保留）
+- 触摸设备无视自动隐藏常驻展开；混合设备触摸按下展开、点击外部收起
+- anchor 恢复 chevron + `aria-expanded`；菜单项 `menuitemradio` + `aria-checked`；
+  菜单恢复 focus-visible 轮廓；补 `data-tooltip-position`
+- 顺序播放失败弹 `Notice`（移动端不再无声）
+- popout 窗口兼容：按 `ownerDocument` 跟踪文档、菜单定位与全局监听
+
+**ESLint**：`eslint-plugin-obsidianmd` 0.4.2 → 0.6.0，恢复 `sample-names` 规则；
+`npx eslint .` 0 error 0 warning（含 manifest.json / LICENSE / package.json）。
+
 ## 2026-11-12 声明式路径能力对等 —— 1.13+ 的用户原本用不了核心功能
 
 **这一版修的是一类只有真实用户才会撞上的缺陷**：Obsidian 1.13+ 一旦
