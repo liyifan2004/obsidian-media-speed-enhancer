@@ -169,6 +169,8 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
    * 作为 `render` 自定义块挂进声明式定义，由 {@link renderButtonList} 绘制。
    */
   getSettingDefinitions(): SettingDefinitionItem[] {
+    // 供插件 CSS 限定作用域（例如浅色主题的校验错误文字颜色）。
+    if (this.containerEl) this.containerEl.addClass("mse-settings-tab");
     return [
       {
         type: "group",

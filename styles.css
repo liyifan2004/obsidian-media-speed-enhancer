@@ -298,7 +298,7 @@
   min-width: 88px;
   max-width: 140px;
   /* 回退上限；showAdjustMenu 会按视口可用高度写入 inline max-height */
-  max-height: calc(100vh - 16px);
+  max-height: calc(100vh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
   padding: 6px 0;
@@ -322,7 +322,7 @@
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.4px;
-  color: var(--text-faint, #777);
+  color: var(--text-muted, #777);
   border: none;
 }
 .mse-menu .mse-menu-item {
@@ -368,7 +368,7 @@
   outline-offset: -2px;
 }
 .mse-menu .mse-menu-item--empty {
-  color: var(--text-faint);
+  color: var(--text-muted);
   cursor: default;
   font-style: italic;
   padding: 8px 12px;
@@ -444,59 +444,100 @@
 /* 按钮配置：每一行同时承载拖拽排序与启用开关 */
 
 /*
- * 声明式路径（Obsidian 1.13+）里的按钮列表自定义块。
+ * 声明式设置里的自定义块（按钮列表 / 按钮外观）。
  *
- * 声明式渲染器给的是一行标准 Setting：左边的名称/描述（infoEl），
- * 右边的控件区（controlEl）。控件区默认是窄的一列，自定义块塞进去会被挤。
- * 这里把这一行改成「整行通栏」，与命令式路径里
- * 「标题在上、列表在下」的观感一致。
+ * Obsidian 的 .setting-item 默认是横向 flex，.setting-item-control 是
+ * flex:1、text-align:end、justify-content:flex-end，且 .setting-item-info
+ * 在空着时仍占位 —— 自定义块因此会被压到半栏或右侧。这里把外层行改为
+ * block、隐藏空的 infoEl、让 controlEl 占满整行并左对齐。
+ * 选择器带上 .setting-group 与 .setting-item，保证特异性压过宿主样式，
+ * 不依赖样式表加载顺序。
  */
+.setting-group .setting-item.mse-button-list-block,
 .mse-button-list-block {
   display: block;
 }
-.mse-button-list-block .setting-item-control {
+.setting-group .setting-item.mse-button-list-block > .setting-item-info,
+.mse-button-list-block > .setting-item-info {
+  display: none;
+}
+.setting-group .setting-item.mse-button-list-block > .setting-item-control,
+.mse-button-list-block > .setting-item-control {
+  display: flex;
+  flex: 0 0 100%;
+  flex-direction: column;
+  align-items: stretch;
   justify-content: flex-start;
+  gap: 0;
+  box-sizing: border-box;
   width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  text-align: left;
 }
 
 /*
  * 「按钮外观」自定义块：render 回调往 outer Setting 的 controlEl 里塞了
  * 三行 Setting（子标题 + 两个透明度滑块）。controlEl 默认是横向 flex，
- * 三行会被并排成多列，把信息列挤成孤字换行。这里改为纵向铺满。
+ * 三行会被并排成多列，把信息列挤成孤字换行。这里改为纵向铺满、左对齐。
  */
+.setting-group .setting-item.mse-appearance-group,
 .mse-appearance-group {
   display: block;
 }
+.setting-group .setting-item.mse-appearance-group > .setting-item-info,
 .mse-appearance-group > .setting-item-info {
   display: none;
 }
+.setting-group .setting-item.mse-appearance-group > .setting-item-control,
 .mse-appearance-group > .setting-item-control {
   display: flex;
+  flex: 0 0 100%;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
   gap: 0;
+  box-sizing: border-box;
   width: 100%;
+  max-width: none;
+  margin-inline: 0;
+  text-align: left;
 }
+.setting-group .setting-item.mse-appearance-group > .setting-item-control > .setting-item,
 .mse-appearance-group > .setting-item-control > .setting-item {
   box-sizing: border-box;
   width: 100%;
+  max-width: none;
+  text-align: left;
 }
+.setting-group .setting-item.mse-appearance-group > .setting-item-control > .setting-item .setting-item-info,
 .mse-appearance-group > .setting-item-control > .setting-item .setting-item-info {
   flex: 1 1 auto;
   min-width: 180px;
+  text-align: left;
 }
+.setting-group .setting-item.mse-appearance-group > .setting-item-control > .setting-item .setting-item-control,
 .mse-appearance-group > .setting-item-control > .setting-item .setting-item-control {
   flex: 0 0 auto;
+  justify-content: flex-end;
+  width: auto;
+  max-width: 50%;
+  text-align: left;
 }
 
+.mse-button-list-wrap {
+  width: 100%;
+}
 .mse-button-order-list {
+  box-sizing: border-box;
+  width: 100%;
   margin-top: 8px;
   margin-bottom: 12px;
   border: 1px solid var(--background-modifier-border);
   border-radius: 8px;
   overflow: hidden;
   background: var(--background-primary);
+  text-align: left;
 }
 .mse-button-order-row {
   display: flex;
@@ -507,7 +548,8 @@
   cursor: grab;
   transition: background 0.12s ease;
   user-select: none;
-  gap: 4px;
+  justify-content: flex-start;
+  gap: 12px;
 }
 .mse-button-order-row:last-child { border-bottom: none; }
 .mse-button-order-row:hover { background: var(--background-modifier-hover); }
@@ -521,7 +563,7 @@
 }
 .mse-button-order-handle {
   width: 24px;
-  margin-right: 6px;
+  margin-right: 0;
   font-size: 18px;
   line-height: 1;
   color: var(--text-faint);
@@ -572,7 +614,8 @@
   min-width: 0;
   flex-direction: column;
   gap: 3px;
-  margin-left: 4px;
+  margin-left: 0;
+  text-align: left;
 }
 .mse-button-order-label {
   font-size: 13px;
@@ -580,7 +623,7 @@
 }
 .mse-button-order-desc {
   overflow: hidden;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-size: 11px;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -588,7 +631,7 @@
 }
 .mse-button-order-toggle {
   flex: 0 0 auto;
-  margin-left: 12px;
+  margin-left: 0;
   cursor: pointer;
 }
 
@@ -621,16 +664,26 @@
 .mse-button-list-wrap .mse-footer-row {
   border-top: none;
   padding-top: 4px;
+  width: 100%;
 }
 .mse-button-list-wrap .mse-footer-row .setting-item-control {
-  justify-content: flex-end;
+  justify-content: flex-start;
+  width: 100%;
+  max-width: none;
+  margin-inline-start: 0;
+  text-align: left;
 }
-.mse-button-order-row--disabled {
-  opacity: 0.45;
+/*
+ * 未启用的按钮行：不用整体 opacity 压暗（会把行名 / 说明对比度压到 ~1.5:1）。
+ * 保留 --text-muted 级别文字，用删除线 + 空复选框表达「未启用」；
+ * 上移 / 下移箭头按可移动性单独置灰。
+ */
+.mse-button-order-row--disabled .mse-button-order-label {
+  color: var(--text-muted);
+  text-decoration: line-through;
 }
-.mse-button-order-row--disabled .mse-button-order-label,
 .mse-button-order-row--disabled .mse-button-order-desc {
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 @media (max-width: 480px) {
   /*
@@ -677,4 +730,10 @@
 /* 按钮列表底部行：隐藏左侧文字，只留"重置"按钮 */
 .mse-footer-row .setting-item-info {
   display: none;
+}
+
+/* 声明式数值校验错误：浅色主题默认 --text-warning (#ec7500) 对比不足，
+ * 仅在本插件设置页内加深一档 (#b45309 ≈ 5:1)。深色主题保持宿主 --text-warning。 */
+.theme-light .mse-settings-tab .setting-item-error {
+  color: #b45309;
 }

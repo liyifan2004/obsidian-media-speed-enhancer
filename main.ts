@@ -1451,7 +1451,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     const rect = anchorBtn.getBoundingClientRect();
     const vw = anchorWindow.innerWidth;
     const vh = anchorWindow.innerHeight;
-    const VIEWPORT_MARGIN = 8;
+    const VIEWPORT_MARGIN = 16;
     const MENU_GAP = 4;
     menu.style.maxHeight = `${Math.max(80, vh - VIEWPORT_MARGIN * 2)}px`;
     const menuRect = menu.getBoundingClientRect();
