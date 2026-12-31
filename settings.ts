@@ -611,7 +611,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
   }
 
   /**
-   * 渲染按钮列表（拖拽 + 启用 + 列表底部"重置"按钮）。
+   * 渲染按钮列表（拖拽 + 上移/下移按钮 + 启用 + 列表底部"重置"按钮）。
+   *
+   * 拖拽只是桌面快捷路径：键盘用户与触摸设备无法触发 HTML5 拖拽，
+   * 因此每一行都提供可聚焦的上移 / 下移按钮（44×44 触控目标）。
    * 列表被独立容器包裹，因此可以从外部重复调用而不会清掉其它设置项。
    */
   private renderButtonList(container: HTMLElement): void {
@@ -619,9 +622,15 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     const list = container.createDiv({ cls: "mse-button-order-list" });
     let dragSrcId: ButtonId | null = null;
     const orderRows: Map<ButtonId, HTMLElement> = new Map();
+    const orderMoves: Map<
+      ButtonId,
+      { up: HTMLButtonElement; down: HTMLButtonElement }
+    > = new Map();
     const rowToggles: Map<ButtonId, HTMLInputElement> = new Map();
+    const order = this.plugin.settings.buttonOrder;
 
-    for (const id of this.plugin.settings.buttonOrder) {
+    for (let rowIndex = 0; rowIndex < order.length; rowIndex++) {
+      const id = order[rowIndex];
       const meta = BUTTON_META.find((b) => b.id === id);
       if (!meta) continue;
 
@@ -638,6 +647,35 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
       const copy = row.createDiv({ cls: "mse-button-order-copy" });
       copy.createSpan({ text: meta.name, cls: "mse-button-order-label" });
       copy.createSpan({ text: meta.description, cls: "mse-button-order-desc" });
+
+      const moveWrap = row.createDiv({ cls: "mse-button-order-move" });
+      const upBtn = moveWrap.createEl("button", {
+        cls: "mse-order-btn mse-order-up",
+        text: "↑",
+        attr: {
+          type: "button",
+          "aria-label": t("moveUpAria", { name: meta.name }),
+        },
+      });
+      upBtn.disabled = rowIndex === 0;
+      upBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.moveButtonBy(id, -1, list, orderRows, orderMoves);
+      });
+      const downBtn = moveWrap.createEl("button", {
+        cls: "mse-order-btn mse-order-down",
+        text: "↓",
+        attr: {
+          type: "button",
+          "aria-label": t("moveDownAria", { name: meta.name }),
+        },
+      });
+      downBtn.disabled = rowIndex === order.length - 1;
+      downBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        void this.moveButtonBy(id, 1, list, orderRows, orderMoves);
+      });
+      orderMoves.set(id, { up: upBtn, down: downBtn });
 
       const toggle = row.createEl("input", {
         type: "checkbox",
@@ -686,7 +724,7 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
         newOrder.splice(srcIdx, 1);
         newOrder.splice(dstIdx, 0, src);
         this.plugin.settings.buttonOrder = newOrder;
-        void this.persistButtonOrder(newOrder, list, orderRows);
+        void this.persistButtonOrder(newOrder, list, orderRows, orderMoves);
       });
 
       orderRows.set(id, row);
@@ -743,11 +781,46 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
     this.refreshDeclarativeStates();
   }
 
-  /** 拖拽排序落定：保存新顺序、重建工具栏并按新顺序重排 DOM 行。 */
+  /**
+   * 键盘 / 触摸排序：把按钮上移或下移一格，焦点留在移动后的按钮上。
+   * 到达边界时不做任何事（对应方向按钮此时已 disabled）。
+   */
+  private async moveButtonBy(
+    id: ButtonId,
+    delta: -1 | 1,
+    list: HTMLElement,
+    orderRows: Map<ButtonId, HTMLElement>,
+    orderMoves: Map<ButtonId, { up: HTMLButtonElement; down: HTMLButtonElement }>
+  ): Promise<void> {
+    const newOrder = [...this.plugin.settings.buttonOrder];
+    const srcIdx = newOrder.indexOf(id);
+    const dstIdx = srcIdx + delta;
+    if (srcIdx < 0 || dstIdx < 0 || dstIdx >= newOrder.length) return;
+    newOrder[srcIdx] = newOrder[dstIdx];
+    newOrder[dstIdx] = id;
+    this.plugin.settings.buttonOrder = newOrder;
+    await this.persistButtonOrder(newOrder, list, orderRows, orderMoves);
+
+    const moves = orderMoves.get(id);
+    const preferred = delta === -1 ? moves?.up : moves?.down;
+    const fallback = delta === -1 ? moves?.down : moves?.up;
+    const focusTarget =
+      preferred && !preferred.disabled
+        ? preferred
+        : fallback && !fallback.disabled
+          ? fallback
+          : null;
+    if (focusTarget && typeof focusTarget.focus === "function") {
+      focusTarget.focus();
+    }
+  }
+
+  /** 排序落定：保存新顺序、重建工具栏、重排 DOM 行并刷新上下移按钮的禁用态。 */
   private async persistButtonOrder(
     newOrder: ButtonId[],
     list: HTMLElement,
-    orderRows: Map<ButtonId, HTMLElement>
+    orderRows: Map<ButtonId, HTMLElement>,
+    orderMoves: Map<ButtonId, { up: HTMLButtonElement; down: HTMLButtonElement }>
   ): Promise<void> {
     await this.plugin.saveSettings();
     await this.plugin.refreshAllToolbars();
@@ -755,6 +828,12 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
       const r = orderRows.get(bid);
       if (r) list.appendChild(r);
     }
+    newOrder.forEach((bid, index) => {
+      const moves = orderMoves.get(bid);
+      if (!moves) return;
+      moves.up.disabled = index === 0;
+      moves.down.disabled = index === newOrder.length - 1;
+    });
   }
 
   /**

@@ -35,6 +35,10 @@ export class FakeEl {
 	cols = 0;
 	/** 记录事件监听，便于断言「没有重复绑定」。 */
 	listeners: Record<string, number> = {};
+	/** 事件处理器，测试可用 trigger() 模拟点击。 */
+	handlers: Record<string, Array<(event: unknown) => void>> = {};
+	/** 按钮禁用态（排序按钮到边界时 disabled）。 */
+	disabled = false;
 	text = "";
 	/**
 	 * 这个元素**直接**创建的可见内容。
@@ -61,7 +65,14 @@ export class FakeEl {
 		}
 		return el;
 	}
+	parent: FakeEl | null = null;
+
 	appendChild(child: FakeEl): FakeEl {
+		// 与真实 DOM 一致：已有父节点时先从旧位置摘除再追加（移动而非复制）。
+		if (child.parent) {
+			child.parent.children = child.parent.children.filter((c) => c !== child);
+		}
+		child.parent = this;
 		this.children.push(child);
 		return child;
 	}
@@ -108,7 +119,7 @@ export class FakeEl {
 	}
 
 	hasClass(cls: string): boolean {
-		return this.classes.includes(cls);
+		return this.classes.some((c) => c.split(/\s+/).includes(cls));
 	}
 
 	/** 与 DOM 的 classList 语义一致：toggle 的第二个参数是「强制为这个状态」。 */
@@ -144,12 +155,34 @@ export class FakeEl {
 		delete this.attrs[name];
 	}
 
-	addEventListener(type: string): void {
+	addEventListener(type: string, handler?: (event: unknown) => void): void {
 		this.listeners[type] = (this.listeners[type] ?? 0) + 1;
+		if (handler) {
+			(this.handlers[type] ??= []).push(handler);
+		}
 	}
 
 	removeEventListener(type: string): void {
 		this.listeners[type] = Math.max(0, (this.listeners[type] ?? 0) - 1);
+	}
+
+	/** 测试辅助：触发已注册的监听器（默认阻止冒泡的 click 用）。 */
+	trigger(type: string): void {
+		for (const handler of this.handlers[type] ?? []) {
+			handler({
+				preventDefault() {},
+				stopPropagation() {},
+				target: this,
+			});
+		}
+	}
+
+	focus(): void {
+		/* noop —— 真实按钮聚焦，测试只关心不抛错 */
+	}
+
+	contains(_node: unknown): boolean {
+		return false;
 	}
 
 	querySelectorAll(selector: string): FakeEl[] {
