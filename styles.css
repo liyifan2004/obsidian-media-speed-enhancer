@@ -22,8 +22,8 @@
 
 /* ---------------------------------------------------------------------------
    audio/video 宽度计算（由 JS 读取上面的 CSS 变量后写入 inline style）
-   收起态 = padding 4 + anchor 48 = 52px
-   展开态 = 52 + gap 4 + 按钮数 × 44 + (按钮数 - 1) × 4
+   收起态 = padding 4 + anchor 48 + gap 4 = 56px
+   展开态 = 56 + 按钮数 × 44 + (按钮数 - 1) × 4
    媒体左侧留白 = 控件组宽度 + right-gap 4
    --------------------------------------------------------------------------- */
 .mse-container audio,
@@ -54,7 +54,8 @@
   pointer-events: auto;
   padding-left: var(--mse-wrap-padding, 4px);
   width: calc(
-    var(--mse-wrap-padding, 4px) + var(--mse-anchor-width, 48px)
+    var(--mse-wrap-padding, 4px) + var(--mse-anchor-width, 48px) +
+      var(--mse-gap, 4px)
   );
 }
 
