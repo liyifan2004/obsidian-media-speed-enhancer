@@ -18,6 +18,7 @@ import {
   moveMenuIndex,
   type MenuNavigationKey,
 } from "./src/menu";
+import { shouldUseNarrowLayout } from "./src/layout";
 
 // ============================================================================
 // 关键设计决策 / Critical Design Decisions
@@ -51,10 +52,12 @@ const POLLING_INTERVAL_MS = 2_000;
 
 const CLS = {
   container: "mse-container",
+  containerNarrow: "mse-container-narrow",
   toolbar: "mse-toolbar",
   toolbarAutoHide: "mse-toolbar-auto-hide",
   anchorWrap: "mse-anchor-wrap", // v1.0.8+: anchor 容器 div（无样式）
   controlsWrap: "mse-controls-wrap", // v1.0.3+: anchor + toolbar 整体容器
+  controlsExpanded: "mse-expanded",
   clusterLeft: "mse-cluster mse-cluster-left",
   btn: "mse-btn",
   anchor: "mse-anchor",
@@ -1014,10 +1017,11 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     container.appendChild(controlsWrap);
 
     // v1.0.25: 完全用 JS 控制 wrap width 和 audio margin-left
-    // 不依赖 CSS :has() 或 ResizeObserver 异步
     // 1. mouseenter/leave 立即设置 toolbar 目标 width（CSS transition 同步启动）
     // 2. 同时设置 audio margin-left 到目标值（CSS transition 同步启动）
     // 3. transition 完全由 CSS 控制（都在 0.25s 同一 easing）
+    // Wave 2: 容器放不下单行控件组 + 最小媒体宽度时切换为「控件换行在上、媒体整行在下」
+    // 的窄布局，避免工具栏与原生播放器被右缘裁掉。
 
     // 尺寸从 .mse-container 的 CSS 变量读取（styles.css 是唯一事实来源），
     // 避免 JS 与 CSS 各写一套数字 —— 窄屏曾把按钮缩到 36px，
@@ -1028,7 +1032,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       return Number.isFinite(value) ? value : fallback;
     };
     const BUTTON_SIZE = readPx("--mse-btn-size", 44);
-    const ANCHOR_WIDTH = readPx("--mse-anchor-width", 48);
+    const ANCHOR_WIDTH = readPx("--mse-anchor-width", 60);
     const GAP = readPx("--mse-gap", 4);
     const PADDING_LEFT = readPx("--mse-wrap-padding", 4);
     const RIGHT_GAP = readPx("--mse-right-gap", 4);
@@ -1051,18 +1055,48 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       mediaEl.style.width = `calc(100% - ${targetLeft}px)`;
     };
 
-    const setExpanded = (expanded: boolean) => {
-      const toolbarWidth = expanded ? computeToolbarWidth() : 0;
-      controlsWrap.style.width = `${computeWrapWidth(toolbarWidth)}px`;
+    const singleRowWrapWidth = computeWrapWidth(computeToolbarWidth());
+    let expandedState = !autoHide;
+
+    const updateLayout = () => {
+      const toolbarWidth = expandedState ? computeToolbarWidth() : 0;
+      const wrapWidth = computeWrapWidth(toolbarWidth);
+      const containerWidth =
+        container.clientWidth || container.getBoundingClientRect().width;
+      const narrow = shouldUseNarrowLayout(
+        containerWidth,
+        singleRowWrapWidth,
+        RIGHT_GAP
+      );
+
+      container.classList.toggle(CLS.containerNarrow, narrow);
+      controlsWrap.classList.toggle(CLS.controlsExpanded, expandedState);
+
+      if (narrow) {
+        // 窄布局由 CSS 负责换行与整行媒体，清掉 JS 写入的宽度/边距。
+        controlsWrap.style.removeProperty("width");
+        toolbar.style.removeProperty("width");
+        mediaEl.style.removeProperty("margin-left");
+        mediaEl.style.removeProperty("width");
+        return;
+      }
+
+      controlsWrap.style.width = `${wrapWidth}px`;
       toolbar.style.width = `${toolbarWidth}px`;
-      setAudioPosition(computeWrapWidth(toolbarWidth));
+      setAudioPosition(wrapWidth);
     };
 
-    if (!autoHide) {
-      setExpanded(true);
-    } else {
-      setExpanded(false);
-    }
+    const setExpanded = (expanded: boolean) => {
+      expandedState = expanded;
+      updateLayout();
+    };
+
+    updateLayout();
+
+    const resizeObserver = new ResizeObserver(() => {
+      updateLayout();
+    });
+    resizeObserver.observe(container);
 
     // 自动隐藏关闭（或触摸设备）时常驻展开；
     // 桌面开启自动隐藏时：mouse hover 展开，另外触摸/笔按下也能展开，
@@ -1096,6 +1130,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
         () => activeBag.clear(),
         () => {
           // v1.0.25: 清理 inline style 和事件监听
+          resizeObserver.disconnect();
           controlsWrap.removeEventListener("mouseenter", onWrapEnter);
           controlsWrap.removeEventListener("mouseleave", onWrapLeave);
           controlsWrap.removeEventListener("pointerdown", onWrapPointerDown);
@@ -1104,7 +1139,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
           toolbar.style.removeProperty("width");
           mediaEl.style.removeProperty("margin-left");
           mediaEl.style.removeProperty("width");
-          container.classList.remove(CLS.container);
+          container.classList.remove(CLS.container, CLS.containerNarrow);
+          controlsWrap.classList.remove(CLS.controlsExpanded);
         },
       ].flat(),
     };

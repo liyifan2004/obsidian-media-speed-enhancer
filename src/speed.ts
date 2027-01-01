@@ -96,23 +96,28 @@ export function formatCustomSpeeds(speeds: readonly number[]): string {
   return speeds.map((s) => s.toString()).join('\n');
 }
 
-export interface CustomSpeedInputError {
-  kind: "empty" | "invalid";
-  /** 1 起始的行号（仅 kind === "invalid" 时存在） */
-  line?: number;
-  /** 出错的原始行文本（仅 kind === "invalid" 时存在） */
-  value?: string;
+export interface InvalidCustomSpeedLine {
+  /** 1 起始的行号 */
+  line: number;
+  /** 出错的原始行文本 */
+  value: string;
+}
+
+export interface CustomSpeedsInputAnalysis {
+  invalidLines: InvalidCustomSpeedLine[];
+  validCount: number;
 }
 
 /**
- * 校验自定义倍速列表的原始文本，返回第一条错误。
+ * 分析自定义倍速列表的原始文本，收集**全部**非法行。
  *
- * 用于设置页 textarea 的 `validate`：非法行不再被静默丢弃，
- * 而是在输入框下方直接指出「第几行、什么值」。
+ * 设置页在输入时用它内联报错：指出每一处第几行、什么值，
+ * 并明确告知当前输入尚未保存，避免只报第一处或静默丢弃。
  */
-export function findCustomSpeedsError(
+export function analyzeCustomSpeedsInput(
   input: string
-): CustomSpeedInputError | null {
+): CustomSpeedsInputAnalysis {
+  const invalidLines: InvalidCustomSpeedLine[] = [];
   let validCount = 0;
   let lineNumber = 0;
   for (const lineRaw of input.split(/\r?\n/)) {
@@ -121,12 +126,12 @@ export function findCustomSpeedsError(
     if (!line) continue;
     const value = Number(line);
     if (!Number.isFinite(value) || !isValidSpeed(value)) {
-      return { kind: "invalid", line: lineNumber, value: line };
+      invalidLines.push({ line: lineNumber, value: line });
+      continue;
     }
     validCount++;
   }
-  if (validCount === 0) return { kind: "empty" };
-  return null;
+  return { invalidLines, validCount };
 }
 
 /**

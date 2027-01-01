@@ -17,7 +17,7 @@ import {
   SKIP_MIN,
   SPEED_MAX,
   SPEED_MIN,
-  findCustomSpeedsError,
+  analyzeCustomSpeedsInput,
   formatCustomSpeeds,
   normalizeMinDurationSeconds,
   normalizeSkipSeconds,
@@ -186,11 +186,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
             control: {
               key: "skipSeconds",
               type: "number",
-              min: SKIP_MIN,
-              max: SKIP_MAX,
               step: 1,
               defaultValue: DEFAULT_SETTINGS.skipSeconds,
-              validate: (value: number) => this.validateSpeed(value, SKIP_MIN, SKIP_MAX),
+              validate: (value: number) =>
+                this.validateSpeed(value, SKIP_MIN, SKIP_MAX, 1),
               // 两个跳转按钮都关掉时，跳转秒数就没有意义。
               disabled: () =>
                 !this.plugin.settings.enabledButtons.skipBack &&
@@ -223,11 +222,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
             control: {
               key: "tempSpeed",
               type: "number",
-              min: SPEED_MIN,
-              max: SPEED_MAX,
               step: 0.25,
               defaultValue: DEFAULT_SETTINGS.tempSpeed,
-              validate: (value: number) => this.validateSpeed(value, SPEED_MIN, SPEED_MAX),
+              validate: (value: number) =>
+                this.validateSpeed(value, SPEED_MIN, SPEED_MAX, 0.25),
               // 「按住临时加速」按钮被关掉时，临时加速倍数这一项就没有意义。
               // 声明式路径没有「拿到 Setting 引用再 setDisabled」的位置，
               // 用 control.disabled 谓词表达 —— 它在每次渲染时求值。
@@ -237,12 +235,8 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
           {
             name: t("labelCustomSpeeds"),
             desc: t("descCustomSpeeds", { min: SPEED_MIN, max: SPEED_MAX }),
-            control: {
-              key: "customSpeedsText",
-              type: "textarea",
-              rows: 15,
-              defaultValue: formatCustomSpeeds(DEFAULT_CUSTOM_SPEEDS),
-              validate: (value: string) => this.validateCustomSpeeds(value),
+            render: (setting: Setting) => {
+              this.renderCustomSpeedsBlock(setting);
             },
           },
           {
@@ -284,12 +278,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
             control: {
               key: "minDurationSeconds",
               type: "number",
-              min: MIN_DURATION_MIN,
-              max: MIN_DURATION_MAX,
               step: 1,
               defaultValue: DEFAULT_SETTINGS.minDurationSeconds,
               validate: (value: number) =>
-                this.validateSpeed(value, MIN_DURATION_MIN, MIN_DURATION_MAX),
+                this.validateSpeed(value, MIN_DURATION_MIN, MIN_DURATION_MAX, 1),
               // 最短时长过滤没开时，阈值没有意义。
               disabled: () => !this.plugin.settings.enableMinDuration,
             },
@@ -436,27 +428,115 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
    *
    * 返回空字符串表示接受；返回非空字符串会被 Obsidian 显示在控件下方。
    */
-  private validateSpeed(value: number, min: number, max: number): string | void {
+  private validateSpeed(
+    value: number,
+    min: number,
+    max: number,
+    step?: number
+  ): string | void {
     if (!Number.isFinite(value)) return t("errNotANumber");
-    if (value < min || value > max) return t("errOutOfRange", { min, max });
+    if (value < min || value > max) {
+      return step !== undefined
+        ? t("errOutOfRangeStep", { min, max, step })
+        : t("errOutOfRange", { min, max });
+    }
     return undefined;
   }
 
   /**
-   * 自定义倍速列表的校验：指出具体第几行、哪个值不合法。
-   * 返回非空字符串时框架拒绝保存并在输入框下方内联显示。
+   * 自定义倍速列表的内联错误文案：列出全部非法行并说明未保存。
+   * 返回空字符串表示输入合法。
    */
-  private validateCustomSpeeds(value: string): string | void {
-    const input = typeof value === "string" ? value : "";
-    const error = findCustomSpeedsError(input);
-    if (!error) return undefined;
-    if (error.kind === "empty") return t("errCustomSpeedsEmpty");
-    return t("errCustomSpeedLine", {
-      line: error.line ?? 0,
-      value: error.value ?? "",
-      min: SPEED_MIN,
-      max: SPEED_MAX,
+  private customSpeedsErrorMessage(input: string): string {
+    const analysis = analyzeCustomSpeedsInput(input);
+    if (analysis.invalidLines.length > 0) {
+      const lines = analysis.invalidLines
+        .map((item) =>
+          t("errCustomSpeedLineItem", { line: item.line, value: item.value })
+        )
+        .join(t("listSeparator"));
+      return t("errCustomSpeedsInvalid", {
+        lines,
+        min: SPEED_MIN,
+        max: SPEED_MAX,
+      });
+    }
+    if (analysis.validCount === 0) return t("errCustomSpeedsEmpty");
+    return "";
+  }
+
+  /**
+   * 自定义倍速列表自定义块：名称/说明在上、整宽 textarea 在下，
+   * 输入时内联列出全部非法行，离开输入框且合法时保存并 Toast 反馈。
+   */
+  private renderCustomSpeedsBlock(setting: Setting): void {
+    setting.settingEl.addClass("mse-custom-speeds-block");
+    const initialText = formatCustomSpeeds(this.plugin.settings.customSpeeds);
+    let lastSavedText = initialText;
+
+    const textarea = setting.controlEl.createEl("textarea", {
+      cls: "mse-custom-speeds-input",
+      attr: {
+        rows: "15",
+        spellcheck: "false",
+        "aria-label": t("labelCustomSpeeds"),
+      },
     });
+    textarea.value = initialText;
+
+    const errorEl = setting.controlEl.createDiv({
+      cls: "mse-custom-speeds-error",
+      attr: { role: "alert", "aria-live": "polite" },
+    });
+    const errorId = "mse-custom-speeds-error";
+    errorEl.id = errorId;
+    textarea.setAttribute("aria-describedby", errorId);
+
+    const showError = (message: string) => {
+      errorEl.setText(message);
+      errorEl.classList.toggle(
+        "mse-custom-speeds-error--visible",
+        message.length > 0
+      );
+      textarea.setAttribute("aria-invalid", message.length > 0 ? "true" : "false");
+    };
+
+    const validateInput = () => {
+      const message = this.customSpeedsErrorMessage(textarea.value);
+      showError(message);
+      return message.length === 0;
+    };
+
+    textarea.addEventListener("input", () => {
+      validateInput();
+    });
+
+    const persist = async () => {
+      if (!validateInput()) return;
+      const text = textarea.value;
+      if (text === lastSavedText) return;
+      const parsed = parseCustomSpeeds(text);
+      this.plugin.settings.customSpeeds = parsed;
+      await this.plugin.saveSettings();
+      const normalized = formatCustomSpeeds(parsed);
+      textarea.value = normalized;
+      lastSavedText = normalized;
+      new Notice(t("noticeCustomSpeedsSaved"));
+    };
+
+    textarea.addEventListener("blur", () => {
+      void persist();
+    });
+    textarea.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        void persist();
+        textarea.blur();
+      }
+    });
+
+    // 初始值若来自旧数据不合法（正常不会），立即显示并说明未保存。
+    validateInput();
   }
 
   /**
@@ -664,8 +744,9 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
       orderRows.set(id, row);
     }
 
-    // 列表底部：简短提示 + 标准化的"重置"按钮（两次点击确认，3 秒无操作复原）。
-    const footer = new Setting(container).setName(t("dragHint"));
+    // 列表底部：与列表同属一张卡片；两次点击确认，3 秒无操作复原。
+    const footerWrap = list.createDiv({ cls: "mse-button-order-footer" });
+    const footer = new Setting(footerWrap).setName(t("dragHint"));
     let resetArmed = false;
     let resetTimer: number | null = null;
     footer.addButton((btn) => {
