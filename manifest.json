@@ -1,7 +1,7 @@
 {
   "id": "media-speed-enhancer",
   "name": "Media Speed Enhancer",
-  "version": "1.0.46",
+  "version": "1.1.0",
   "minAppVersion": "1.13.0",
   "description": "Add 10s skip, hold-to-speed, and a custom speed menu to the native HTML5 audio and video players.",
   "author": "Li Yifan",

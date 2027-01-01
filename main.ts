@@ -1,4 +1,4 @@
-import { Notice, Plugin } from "obsidian";
+import { Notice, Plugin, setIcon } from "obsidian";
 import type { ButtonId, MediaSpeedEnhancerSettings } from "./settings";
 import { t } from "./i18n"; // P2-1: 类型单独 import，避免运行时循环依赖
 import {
@@ -12,6 +12,13 @@ import {
   normalizeSpeedSettings,
 } from "./src/speed";
 import { applyOpacityVariables } from "./src/appearance";
+import {
+  MENU_COLUMNS,
+  computeMenuPlacement,
+  moveMenuIndex,
+  type MenuNavigationKey,
+} from "./src/menu";
+import { shouldUseNarrowLayout } from "./src/layout";
 
 // ============================================================================
 // 关键设计决策 / Critical Design Decisions
@@ -45,10 +52,12 @@ const POLLING_INTERVAL_MS = 2_000;
 
 const CLS = {
   container: "mse-container",
+  containerNarrow: "mse-container-narrow",
   toolbar: "mse-toolbar",
   toolbarAutoHide: "mse-toolbar-auto-hide",
   anchorWrap: "mse-anchor-wrap", // v1.0.8+: anchor 容器 div（无样式）
   controlsWrap: "mse-controls-wrap", // v1.0.3+: anchor + toolbar 整体容器
+  controlsExpanded: "mse-expanded",
   clusterLeft: "mse-cluster mse-cluster-left",
   btn: "mse-btn",
   anchor: "mse-anchor",
@@ -61,50 +70,13 @@ const CLS = {
   // v1.0.9: 删除了 adjustSpeed（功能合并到 anchor）
   active: "is-active",
   menu: "mse-menu",
-  menuHeader: "mse-menu-header",
   menuItem: "mse-menu-item",
   menuItemActive: "is-active",
-  menuCheck: "mse-menu-check",
   menuSpeed: "mse-menu-speed",
   // v1.0.40: 祖先容器工具类（styles.css 定义，替代 inline style）
   ancestorOverflowVisible: "mse-ancestor-overflow-visible",
   ancestorRelative: "mse-ancestor-position-relative",
 } as const;
-
-// Material Design Icons（只保存 path 数据，用 createSvg 构建 DOM，避免 innerHTML）
-const ICON_REWIND_10 =
-  "M11.99 5V1l-5 5 5 5V7c3.31 0 6 2.69 6 6s-2.69 6-6 6-6-2.69-6-6h-2c0 4.42 3.58 8 8 8s8-3.58 8-8-3.58-8-8-8z";
-const ICON_HOLD_SPEED = "M4 18l8.5-6L4 6v12zM13 6v12l8.5-6L13 6z";
-const ICON_CHECK = "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z";
-const ICON_CHEVRON_DOWN = "M16.59 8.59L12 13.17 7.41 8.59 6 10l6 6 6-6z";
-
-// v1.0.13: 播放/暂停图标（两态切换）
-const ICON_PLAY = "M8 5v14l11-7z";
-const ICON_PAUSE = "M6 19h4V5H6v14zm8-14v14h4V5h-4z";
-
-/**
- * 用 Obsidian 的 createSvg 构建图标 SVG 元素（替代 innerHTML 注入）。
- * flipX: 水平镜像（"前进 10s" 复用"后退 10s"图形）。
- */
-function buildIcon(
-  pathD: string,
-  opts?: { size?: number; flipX?: boolean }
-): SVGSVGElement {
-  const svg = createSvg("svg", {
-    attr: {
-      viewBox: "0 0 24 24",
-      width: String(opts?.size ?? 18),
-      height: String(opts?.size ?? 18),
-      fill: "currentColor",
-      "aria-hidden": "true",
-    },
-  });
-  if (opts?.flipX) {
-    svg.addClass("mse-icon-flip-x");
-  }
-  svg.createSvg("path", { attr: { d: pathD } });
-  return svg;
-}
 
 // ----------------------------------------------------------------------------
 // 类型
@@ -210,6 +182,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
   /** v1.0.36: 快捷键"切换临时倍速"时记录的原始 playbackRate */
   private readonly holdSpeedOrigins: WeakMap<HTMLMediaElement, number> =
     new WeakMap();
+  /** 当前命令名里写着的跳转秒数；改变后需要重新注册命令以更新名称。 */
+  private registeredSkipSeconds: number | null = null;
 
   // ------------------------------------------------------------------
   // 生命周期
@@ -430,43 +404,93 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
    * 注册 4 个命令，对应 4 个功能按钮。
    * 命令不带默认 hotkey（官方建议避免与其它插件/用户冲突），
    * 用户可在 Obsidian「设置 → 快捷键」中自由绑定。
+   *
+   * 全部走 checkCallback：当前可见区域没有媒体时，命令不出现在命令面板里，
+   * 避免在没有东西可跳的空标签页里列出 4 条点了没反应的命令。
    */
   private registerCommands(): void {
+    const seconds = this.settings.skipSeconds;
+    const withMedia = (
+      action: (el: HTMLMediaElement) => void
+    ): ((checking: boolean) => boolean) => {
+      return (checking: boolean) => {
+        const el = this.getActiveMediaTarget();
+        if (!el) return false;
+        if (!checking) action(el);
+        return true;
+      };
+    };
+
     this.addCommand({
       id: "skip-back",
-      name: t("cmdSkipBack"),
-      callback: () => {
-        const el = this.getLastActiveMedia();
-        if (el) this.skipMedia(el, -this.settings.skipSeconds);
-      },
+      name: t("cmdSkipBack", { seconds }),
+      checkCallback: withMedia((el) =>
+        this.skipMedia(el, -this.settings.skipSeconds)
+      ),
     });
 
     this.addCommand({
       id: "skip-forward",
-      name: t("cmdSkipFwd"),
-      callback: () => {
-        const el = this.getLastActiveMedia();
-        if (el) this.skipMedia(el, this.settings.skipSeconds);
-      },
+      name: t("cmdSkipFwd", { seconds }),
+      checkCallback: withMedia((el) =>
+        this.skipMedia(el, this.settings.skipSeconds)
+      ),
     });
 
     this.addCommand({
       id: "toggle-hold-speed",
       name: t("cmdTempSpeed"),
-      callback: () => {
-        const el = this.getLastActiveMedia();
-        if (el) this.toggleHoldSpeed(el);
-      },
+      checkCallback: withMedia((el) => this.toggleHoldSpeed(el)),
     });
 
     this.addCommand({
       id: "toggle-play-pause",
       name: t("cmdPlayPause"),
-      callback: () => {
-        const el = this.getLastActiveMedia();
-        if (el) this.togglePlayPause(el);
-      },
+      checkCallback: withMedia((el) => this.togglePlayPause(el)),
     });
+
+    this.registeredSkipSeconds = seconds;
+  }
+
+  /**
+   * 跳转秒数变化后重新注册命令，让命令名里的秒数同步更新。
+   * removeCommand 是 Obsidian 1.7.2+ 为动态命令提供的公开 API。
+   */
+  private refreshCommandsIfNeeded(): void {
+    if (this.registeredSkipSeconds === this.settings.skipSeconds) return;
+    for (const id of [
+      "skip-back",
+      "skip-forward",
+      "toggle-hold-speed",
+      "toggle-play-pause",
+    ]) {
+      this.removeCommand(id);
+    }
+    this.registerCommands();
+  }
+
+  private isMediaVisible(el: HTMLMediaElement): boolean {
+    return el.isConnected && el.getClientRects().length > 0;
+  }
+
+  /**
+   * 命令当前作用目标：优先最近交互且仍可见的媒体，否则取当前活动标签页里的媒体。
+   * 都没有时返回 null（命令面板隐藏命令）。
+   */
+  private getActiveMediaTarget(): HTMLMediaElement | null {
+    const last = this.getLastActiveMedia();
+    if (last && this.isMediaVisible(last)) return last;
+
+    const doc =
+      this.app?.workspace?.containerEl?.ownerDocument ?? activeDocument;
+    const activeLeaves = Array.from(
+      doc.querySelectorAll(".workspace-leaf.mod-active")
+    );
+    for (const leaf of activeLeaves) {
+      const media = leaf.querySelector<HTMLMediaElement>("audio, video");
+      if (media && this.isMediaVisible(media)) return media;
+    }
+    return null;
   }
 
   /** 返回当前/最近使用的媒体（已从 DOM 移除则尝试找回同源替换元素）。 */
@@ -590,6 +614,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     // 播放下一个
     try {
       await next.play();
+      // 自动切换是插件主动改变播放对象，给一条文字反馈（不只依赖提示音）
+      new Notice(t("noticeSequentialNext"));
     } catch (e) {
       console.warn("[media-speed-enhancer] sequential next play failed:", e);
       // 移动端看不到控制台：用户主动开启的顺序播放失败时必须可见
@@ -636,6 +662,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
 
   /** 根据当前设置重建所有已注入的工具栏。 */
   async refreshAllToolbars(): Promise<void> {
+    this.refreshCommandsIfNeeded();
     // 先移除所有已有 toolbar，再全量重新注入，确保设置变更立即生效。
     const existingCleanups = [...this.allCleanups];
     for (const cleanup of existingCleanups) {
@@ -990,10 +1017,11 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     container.appendChild(controlsWrap);
 
     // v1.0.25: 完全用 JS 控制 wrap width 和 audio margin-left
-    // 不依赖 CSS :has() 或 ResizeObserver 异步
     // 1. mouseenter/leave 立即设置 toolbar 目标 width（CSS transition 同步启动）
     // 2. 同时设置 audio margin-left 到目标值（CSS transition 同步启动）
     // 3. transition 完全由 CSS 控制（都在 0.25s 同一 easing）
+    // Wave 2: 容器放不下单行控件组 + 最小媒体宽度时切换为「控件换行在上、媒体整行在下」
+    // 的窄布局，避免工具栏与原生播放器被右缘裁掉。
 
     // 尺寸从 .mse-container 的 CSS 变量读取（styles.css 是唯一事实来源），
     // 避免 JS 与 CSS 各写一套数字 —— 窄屏曾把按钮缩到 36px，
@@ -1004,7 +1032,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       return Number.isFinite(value) ? value : fallback;
     };
     const BUTTON_SIZE = readPx("--mse-btn-size", 44);
-    const ANCHOR_WIDTH = readPx("--mse-anchor-width", 48);
+    const ANCHOR_WIDTH = readPx("--mse-anchor-width", 60);
     const GAP = readPx("--mse-gap", 4);
     const PADDING_LEFT = readPx("--mse-wrap-padding", 4);
     const RIGHT_GAP = readPx("--mse-right-gap", 4);
@@ -1027,18 +1055,48 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       mediaEl.style.width = `calc(100% - ${targetLeft}px)`;
     };
 
-    const setExpanded = (expanded: boolean) => {
-      const toolbarWidth = expanded ? computeToolbarWidth() : 0;
-      controlsWrap.style.width = `${computeWrapWidth(toolbarWidth)}px`;
+    const singleRowWrapWidth = computeWrapWidth(computeToolbarWidth());
+    let expandedState = !autoHide;
+
+    const updateLayout = () => {
+      const toolbarWidth = expandedState ? computeToolbarWidth() : 0;
+      const wrapWidth = computeWrapWidth(toolbarWidth);
+      const containerWidth =
+        container.clientWidth || container.getBoundingClientRect().width;
+      const narrow = shouldUseNarrowLayout(
+        containerWidth,
+        singleRowWrapWidth,
+        RIGHT_GAP
+      );
+
+      container.classList.toggle(CLS.containerNarrow, narrow);
+      controlsWrap.classList.toggle(CLS.controlsExpanded, expandedState);
+
+      if (narrow) {
+        // 窄布局由 CSS 负责换行与整行媒体，清掉 JS 写入的宽度/边距。
+        controlsWrap.style.removeProperty("width");
+        toolbar.style.removeProperty("width");
+        mediaEl.style.removeProperty("margin-left");
+        mediaEl.style.removeProperty("width");
+        return;
+      }
+
+      controlsWrap.style.width = `${wrapWidth}px`;
       toolbar.style.width = `${toolbarWidth}px`;
-      setAudioPosition(computeWrapWidth(toolbarWidth));
+      setAudioPosition(wrapWidth);
     };
 
-    if (!autoHide) {
-      setExpanded(true);
-    } else {
-      setExpanded(false);
-    }
+    const setExpanded = (expanded: boolean) => {
+      expandedState = expanded;
+      updateLayout();
+    };
+
+    updateLayout();
+
+    const resizeObserver = new ResizeObserver(() => {
+      updateLayout();
+    });
+    resizeObserver.observe(container);
 
     // 自动隐藏关闭（或触摸设备）时常驻展开；
     // 桌面开启自动隐藏时：mouse hover 展开，另外触摸/笔按下也能展开，
@@ -1072,6 +1130,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
         () => activeBag.clear(),
         () => {
           // v1.0.25: 清理 inline style 和事件监听
+          resizeObserver.disconnect();
           controlsWrap.removeEventListener("mouseenter", onWrapEnter);
           controlsWrap.removeEventListener("mouseleave", onWrapLeave);
           controlsWrap.removeEventListener("pointerdown", onWrapPointerDown);
@@ -1080,7 +1139,8 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
           toolbar.style.removeProperty("width");
           mediaEl.style.removeProperty("margin-left");
           mediaEl.style.removeProperty("width");
-          container.classList.remove(CLS.container);
+          container.classList.remove(CLS.container, CLS.containerNarrow);
+          controlsWrap.classList.remove(CLS.controlsExpanded);
         },
       ].flat(),
     };
@@ -1108,7 +1168,6 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
   private createAnchorButton(mediaEl: HTMLMediaElement): ButtonResult {
     const btn = createEl("button", { cls: `${CLS.btn} ${CLS.anchor}` });
     btn.type = "button";
-    btn.setAttribute("aria-label", t("ariaAnchor"));
     btn.setAttribute("aria-haspopup", "menu");
     btn.setAttribute("aria-expanded", "false");
     btn.setAttribute("data-tooltip-position", "top");
@@ -1117,13 +1176,16 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     const speedSpan = btn.createSpan({ cls: CLS.anchorSpeed });
     speedSpan.setText(`${formatRate(mediaEl.playbackRate)}×`);
 
-    // 恢复下拉 chevron：让「这里能点开菜单」有可见线索（rules 39）
+    // 下拉 chevron 用 lucide 图标，跟随主题的 --icon-size / --icon-color
     const iconSpan = btn.createSpan({ cls: CLS.anchorIcon });
-    iconSpan.appendChild(buildIcon(ICON_CHEVRON_DOWN, { size: 12 }));
+    setIcon(iconSpan, "chevron-down");
 
     const renderSpeed = () => {
-      speedSpan.textContent = `${formatRate(mediaEl.playbackRate)}×`;
+      const rateText = `${formatRate(mediaEl.playbackRate)}×`;
+      speedSpan.textContent = rateText;
+      btn.setAttribute("aria-label", t("ariaAnchor", { rate: rateText }));
     };
+    renderSpeed();
 
     const bag = new ListenerBag();
     // v1.0.9: anchor 点击/右键直接打开倍速菜单（替代独立的 adjust-speed 按钮）
@@ -1187,8 +1249,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     // v1.0.8: 只用 aria-label 避免双 tooltip
     btn.setAttribute("aria-label", label);
     btn.setAttribute("data-tooltip-position", "top");
-    // "前进 10s" = "后退 10s" 图形水平镜像
-    btn.appendChild(buildIcon(ICON_REWIND_10, { flipX: !isBack }));
+    setIcon(btn, isBack ? "rewind" : "fast-forward");
 
     const bag = new ListenerBag();
     const skip = this.settings.skipSeconds;
@@ -1225,7 +1286,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     // v1.0.8: 只用 aria-label（避免原生+自定义双 tooltip）
     btn.setAttribute("aria-label", t("ariaTempSpeed"));
     btn.setAttribute("data-tooltip-position", "top");
-    btn.appendChild(buildIcon(ICON_HOLD_SPEED));
+    setIcon(btn, "gauge");
 
     let holding = false;
     let originalRate = 1.0;
@@ -1328,7 +1389,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
 
     const renderIcon = () => {
       btn.empty();
-      btn.appendChild(buildIcon(mediaEl.paused ? ICON_PLAY : ICON_PAUSE));
+      setIcon(btn, mediaEl.paused ? "play" : "pause");
     };
     renderIcon();
 
@@ -1382,6 +1443,7 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     const anchorWindow = anchorDocument.defaultView ?? activeWindow;
     const menu = createDiv({ cls: CLS.menu });
     menu.setAttribute("role", "menu");
+    menu.setAttribute("aria-label", t("menuTitle"));
     menu.id = `mse-menu-${Date.now().toString(36)}-${Math.random()
       .toString(36)
       .slice(2, 8)}`;
@@ -1393,15 +1455,34 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     const currentRate = mediaEl.playbackRate;
     const speeds = this.settings.customSpeeds;
     const menuItems: HTMLButtonElement[] = [];
-
-    // v1.0.8: 菜单头部（"倍速"标题）
-    menu.createDiv({ cls: CLS.menuHeader, text: t("menuTitle") });
+    let emptyAction: HTMLButtonElement | null = null;
 
     if (speeds.length === 0) {
+      // 空态三件套：一句事实 + 一句怎么才会有 + 一个主行动
+      menu.classList.add("mse-menu--empty");
       menu.createDiv({
-        cls: `${CLS.menuItem} mse-menu-item--empty`,
-        text: t("menuEmpty"),
+        cls: "mse-menu-empty-title",
+        text: t("menuEmptyTitle"),
       });
+      menu.createDiv({
+        cls: "mse-menu-empty-hint",
+        text: t("menuEmptyHint"),
+      });
+      emptyAction = createEl("button", {
+        cls: "mse-menu-item mse-menu-empty-action",
+        attr: { type: "button", role: "menuitem" },
+      });
+      emptyAction.setText(t("menuOpenSettings"));
+      const onEmptyClick = (e: MouseEvent) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeMenu(false);
+        this.openPluginSettings();
+      };
+      emptyAction.addEventListener("click", onEmptyClick);
+      const action = emptyAction;
+      cleanups.push(() => action.removeEventListener("click", onEmptyClick));
+      menu.appendChild(emptyAction);
     } else {
       for (const speed of speeds) {
         const item = createEl("button", { cls: CLS.menuItem });
@@ -1413,14 +1494,6 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
         item.setAttribute("aria-checked", String(isCurrent));
         if (isCurrent) item.classList.add(CLS.menuItemActive);
 
-        const checkSpan = item.createSpan({ cls: CLS.menuCheck });
-        if (isCurrent) {
-          checkSpan.appendChild(buildIcon(ICON_CHECK, { size: 14 }));
-        } else {
-          // 占位保持行对齐（样式在 styles.css 的 .mse-menu-check-ph）
-          checkSpan.createSpan({ cls: "mse-menu-check-ph" });
-        }
-
         const label = item.createSpan({ cls: CLS.menuSpeed });
         label.setText(`${formatRate(speed)}×`);
 
@@ -1431,7 +1504,6 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
           this.closeMenu();
         };
         item.addEventListener("click", onClick);
-        // P1-2: 配对移除 click 监听
         cleanups.push(() => item.removeEventListener("click", onClick));
 
         menu.appendChild(item);
@@ -1441,109 +1513,78 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
 
     anchorDocument.body.appendChild(menu);
 
-    // 定位（使用 anchor 所在窗口的视口尺寸，避免 popout 菜单飘到屏幕另一处）。
-    //
-    // 先按视口高度给菜单设置 max-height（CSS 里只留视口回退值）：
-    // 15 个默认倍速 × 44px 行高 ≈ 690px，旧的固定 max-height: 360px
-    // 会把行从中间裁断，且 overlay 滚动条不可见时看起来像「不能滚」。
-    // 现在只要视口放得下就完整显示全部条目；放不下才滚动（overflow-y:auto），
-    // 最后一项连同底部内边距都能滚到。
+    // 定位：position: fixed 使用视口坐标。三列网格约 252px 高，
+    // 在可用的一侧（下或上）完整展开；空间不足时在那一侧内部滚动，
+    // 绝不跨越 anchor 去盖住触发器。
     const rect = anchorBtn.getBoundingClientRect();
-    const vw = anchorWindow.innerWidth;
-    const vh = anchorWindow.innerHeight;
-    const VIEWPORT_MARGIN = 16;
-    const MENU_GAP = 4;
-    menu.style.maxHeight = `${Math.max(80, vh - VIEWPORT_MARGIN * 2)}px`;
     const menuRect = menu.getBoundingClientRect();
-
-    let top = rect.bottom + MENU_GAP;
-    if (top + menuRect.height > vh - VIEWPORT_MARGIN) {
-      const above = rect.top - MENU_GAP - menuRect.height;
-      if (above >= VIEWPORT_MARGIN) {
-        top = above;
-      } else {
-        // 上下都放不下：在视口内夹住，保证菜单整体不出屏
-        top = Math.max(
-          VIEWPORT_MARGIN,
-          Math.min(top, vh - VIEWPORT_MARGIN - menuRect.height)
-        );
-      }
-    }
-    let left = rect.left;
-    if (left + menuRect.width > vw - VIEWPORT_MARGIN) {
-      left = Math.max(VIEWPORT_MARGIN, vw - VIEWPORT_MARGIN - menuRect.width);
-    }
-    if (left < VIEWPORT_MARGIN) left = VIEWPORT_MARGIN;
-
-    menu.style.top = `${top + anchorWindow.scrollY}px`;
-    menu.style.left = `${left + anchorWindow.scrollX}px`;
+    const placement = computeMenuPlacement(
+      rect,
+      { width: menuRect.width, height: menuRect.height },
+      { width: anchorWindow.innerWidth, height: anchorWindow.innerHeight }
+    );
+    menu.style.maxHeight = `${placement.maxHeight}px`;
+    menu.style.top = `${placement.top}px`;
+    menu.style.left = `${placement.left}px`;
 
     // 1) 菜单自身的 contextmenu 抑制
     const onMenuCtx = (e: Event) => e.preventDefault();
     menu.addEventListener("contextmenu", onMenuCtx);
     cleanups.push(() => menu.removeEventListener("contextmenu", onMenuCtx));
 
-    // 2) P1-9: 键盘导航
-    let activeIndex = -1;
+    // 2) P1-9: 键盘导航（三列网格：上下跳 3 格，左右跳 1 格）
+    const activeItem = menuItems.find((it) =>
+      it.classList.contains(CLS.menuItemActive)
+    );
+    let activeIndex = activeItem
+      ? menuItems.indexOf(activeItem)
+      : menuItems.length > 0
+        ? 0
+        : -1;
+
+    const isNavKey = (key: string): key is MenuNavigationKey =>
+      key === "ArrowLeft" ||
+      key === "ArrowRight" ||
+      key === "ArrowUp" ||
+      key === "ArrowDown" ||
+      key === "Home" ||
+      key === "End";
+
+    const onFocusIn = (e: FocusEvent) => {
+      const idx = menuItems.findIndex((item) => item === e.target);
+      if (idx >= 0) activeIndex = idx;
+    };
+    menu.addEventListener("focusin", onFocusIn);
+    cleanups.push(() => menu.removeEventListener("focusin", onFocusIn));
+
     const onMenuKey = (e: KeyboardEvent) => {
-      if (menuItems.length === 0) {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          this.closeMenu();
-        }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeMenu();
         return;
       }
-      switch (e.key) {
-        case "ArrowDown":
-          e.preventDefault();
-          activeIndex = (activeIndex + 1) % menuItems.length;
-          menuItems[activeIndex].focus();
-          break;
-        case "ArrowUp":
-          e.preventDefault();
-          activeIndex =
-            (activeIndex - 1 + menuItems.length) % menuItems.length;
-          menuItems[activeIndex].focus();
-          break;
-        case "Home":
-          e.preventDefault();
-          activeIndex = 0;
-          menuItems[0].focus();
-          break;
-        case "End":
-          e.preventDefault();
-          activeIndex = menuItems.length - 1;
-          menuItems[activeIndex].focus();
-          break;
-        case "Escape":
-          e.preventDefault();
-          this.closeMenu();
-          break;
-        case "Tab":
-          // Tab 关闭菜单但不让本插件恢复焦点，让浏览器 Tab 自然导航
-          this.closeMenu(false);
-          break;
+      if (e.key === "Tab") {
+        // Tab 关闭菜单但不让本插件恢复焦点，让浏览器 Tab 自然导航
+        this.closeMenu(false);
+        return;
+      }
+      if (menuItems.length === 0 || !isNavKey(e.key)) return;
+      e.preventDefault();
+      const nextIndex = moveMenuIndex(
+        activeIndex,
+        e.key,
+        menuItems.length,
+        MENU_COLUMNS
+      );
+      if (nextIndex >= 0) {
+        activeIndex = nextIndex;
+        menuItems[nextIndex].focus();
       }
     };
     menu.addEventListener("keydown", onMenuKey);
     cleanups.push(() => menu.removeEventListener("keydown", onMenuKey));
 
-    // 3) 菜单项 click 的移除函数（统一收集，避免遗漏）
-    //    onClick 已在上面 addEventListener 时记录到对应的 item，这里补 remove
-    for (let i = 0; i < menuItems.length; i++) {
-      const item = menuItems[i];
-      // 重新构造 onClick 的引用并不现实——直接在 click 时通过 item 自移除
-      // 简化做法：菜单移除后所有 item 自动从 DOM 解绑，这里仅做防御性清理
-      cleanups.push(() => {
-        try {
-          item.remove();
-        } catch {
-          /* ignore */
-        }
-      });
-    }
-
-    // 4) document 监听（P1-1, P1-2, P1-3 修复）
+    // 3) document 监听（P1-1, P1-2, P1-3 修复）
     const onDocPointer = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target) return;
@@ -1578,14 +1619,9 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
     };
     const timer = window.setTimeout(setupDocListeners, 0);
 
-    // P1-9: 打开时焦点移到第一个 / 当前激活项
-    const firstItem = menuItems[0];
-    const activeItem = menuItems.find((it) =>
-      it.classList.contains(CLS.menuItemActive)
-    );
-    const focusTarget = activeItem || firstItem;
+    // P1-9: 打开时焦点移到当前激活项；没有项时移到空态主行动
+    const focusTarget = activeItem || menuItems[0] || emptyAction;
     if (focusTarget) {
-      activeIndex = menuItems.indexOf(focusTarget);
       // requestAnimationFrame 避免与 focus 流程竞争
       window.requestAnimationFrame(() => {
         try {
@@ -1604,6 +1640,20 @@ export default class MediaSpeedEnhancerPlugin extends Plugin {
       previouslyFocused: anchorBtn,
       cleanups,
     };
+  }
+
+  /** 打开本插件的设置页（空态主行动使用）。 */
+  private openPluginSettings(): void {
+    const app = this.app as unknown as {
+      setting?: { open?: () => void; openTabById?: (id: string) => void };
+    };
+    const setting = app.setting;
+    if (!setting?.open || !setting.openTabById) {
+      new Notice(t("errOpenSettings"));
+      return;
+    }
+    setting.open();
+    setting.openTabById(this.manifest.id);
   }
 
   private closeMenu(restoreFocus: boolean = true): void {

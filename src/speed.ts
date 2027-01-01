@@ -96,6 +96,44 @@ export function formatCustomSpeeds(speeds: readonly number[]): string {
   return speeds.map((s) => s.toString()).join('\n');
 }
 
+export interface InvalidCustomSpeedLine {
+  /** 1 起始的行号 */
+  line: number;
+  /** 出错的原始行文本 */
+  value: string;
+}
+
+export interface CustomSpeedsInputAnalysis {
+  invalidLines: InvalidCustomSpeedLine[];
+  validCount: number;
+}
+
+/**
+ * 分析自定义倍速列表的原始文本，收集**全部**非法行。
+ *
+ * 设置页在输入时用它内联报错：指出每一处第几行、什么值，
+ * 并明确告知当前输入尚未保存，避免只报第一处或静默丢弃。
+ */
+export function analyzeCustomSpeedsInput(
+  input: string
+): CustomSpeedsInputAnalysis {
+  const invalidLines: InvalidCustomSpeedLine[] = [];
+  let validCount = 0;
+  let lineNumber = 0;
+  for (const lineRaw of input.split(/\r?\n/)) {
+    lineNumber++;
+    const line = lineRaw.trim();
+    if (!line) continue;
+    const value = Number(line);
+    if (!Number.isFinite(value) || !isValidSpeed(value)) {
+      invalidLines.push({ line: lineNumber, value: line });
+      continue;
+    }
+    validCount++;
+  }
+  return { invalidLines, validCount };
+}
+
 /**
  * 倍速格式化 — 保留至少 1 位小数，让 1.0 显示为 "1.0"（与 "×" 组合为 "1.0×"）。
  * 例如：1.0 → "1.0"，1.25 → "1.25"，0.5 → "0.5"，3 → "3.0"

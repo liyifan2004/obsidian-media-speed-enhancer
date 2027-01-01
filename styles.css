@@ -1,8 +1,8 @@
 /* ===========================================================================
-   Media Speed Enhancer — v1.0.15 样式重做
-   彻底扁平化：无阴影、无边框、无背景、无文字阴影
-   按钮与锚点 44×44 以上（触控目标下限）
-   间距统一 4px（按钮间 + 按钮与音频间）
+   Media Speed Enhancer — Wave 2 样式
+   只使用 Obsidian CSS 变量；间距取 4/8 档；触控目标 >= 44×44。
+   尺寸型数值（触控目标、anchor/按钮尺寸）集中在各容器变量里，
+   JS 读取同一组变量计算媒体宽度。
    =========================================================================== */
 
 /* ---------------------------------------------------------------------------
@@ -11,10 +11,12 @@
 .mse-container {
   /* 尺寸唯一事实来源：JS 从计算样式读取这些变量来算宽度，CSS 用它画尺寸。 */
   --mse-btn-size: 44px;
-  --mse-anchor-width: 48px;
+  --mse-anchor-width: 60px;
   --mse-gap: 4px;
   --mse-wrap-padding: 4px;
   --mse-right-gap: 4px;
+  --mse-btn-icon-size: 18px;
+  --mse-anchor-icon-size: 14px;
 
   position: relative;
   display: block;
@@ -22,14 +24,10 @@
 
 /* ---------------------------------------------------------------------------
    audio/video 宽度计算（由 JS 读取上面的 CSS 变量后写入 inline style）
-   收起态 = padding 4 + anchor 48 + gap 4 = 56px
-   展开态 = 56 + 按钮数 × 44 + (按钮数 - 1) × 4
-   媒体左侧留白 = 控件组宽度 + right-gap 4
    --------------------------------------------------------------------------- */
 .mse-container audio,
 .mse-container video {
   display: block;
-  /* v1.0.25: 完全由 JS 控制位置（mouseenter/leave + ResizeObserver 同步） */
   margin-left: 0;
   width: 100%;
   transition: margin-left 0.25s cubic-bezier(0.4, 0, 0.2, 1),
@@ -44,7 +42,6 @@
   left: 0;
   top: 0;
   bottom: 0;
-  /* v1.0.26: box-sizing border-box 让 style.width = 总宽度（含 padding） */
   box-sizing: border-box;
   display: flex;
   flex-direction: row;
@@ -54,35 +51,19 @@
   pointer-events: auto;
   padding-left: var(--mse-wrap-padding, 4px);
   width: calc(
-    var(--mse-wrap-padding, 4px) + var(--mse-anchor-width, 48px) +
+    var(--mse-wrap-padding, 4px) + var(--mse-anchor-width, 60px) +
       var(--mse-gap, 4px)
   );
 }
 
 /* ---------------------------------------------------------------------------
-   所有按钮：统一 40px 高、彻底扁平、无阴影
+   按钮与 anchor 底座
+   - 实际渲染与视觉表面都是 44×44（触控目标下限）
+   - 表面材质使用 Obsidian 交互色变量，透明度仍由设置里的 --mse-btn-opacity 控制
    --------------------------------------------------------------------------- */
-/* ---------------------------------------------------------------------------
-   v1.0.32: 按钮背景透明度可调
-   通过 :root CSS 变量 `--mse-btn-opacity` 与 `--mse-btn-hover-opacity`
-   在运行时由 JS 注入，避免每张样式表写死 0.06 / 0.16。
-   默认值仍保留 fallback 以保证未注入变量时按钮仍可见。
-   --------------------------------------------------------------------------- */
-/*
- * v1.0.43: 去掉 background / box-shadow / text-shadow 的 !important。
- *
- * 为什么不靠提高特异性：这些按钮是 <button> 元素，宿主页与 Obsidian
- * 主题都可能给 button 写样式（例如 `button { background: var(--background-modifier) }`，
- * 特异性 (0,0,1)）。这里用 `.mse-anchor, .mse-btn` (0,1,0) 已经高于它，
- * 主题里的 `button:hover` (0,1,1) 才需要额外的类名叠加。
- *
- * 但**只写 .mse-btn 还不够** —— 实测（真实 Chromium，宿主带
- * `.markdown-preview-view button { box-shadow: ... }` (0,1,1)）：
- * box-shadow 会被宿主页赢走。所以真正的兜底是下面的
- * `.mse-container .mse-btn` (0,2,0) —— 压得过 (0,1,1)。
- */
 .mse-anchor,
 .mse-btn {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -92,17 +73,12 @@
   max-height: var(--mse-btn-size, 44px);
   margin: 0;
   padding: 0;
-  border: 1px solid rgba(127, 127, 127, 0.14);
-  border-radius: 8px;
-  background: rgba(
-    127,
-    127,
-    127,
-    var(--mse-btn-opacity, 0.06)
-  );
+  border: none;
+  border-radius: var(--radius-m);
+  background: transparent;
   box-shadow: none;
   text-shadow: none;
-  color: var(--text-muted, #888);
+  color: var(--text-muted);
   cursor: pointer;
   font-family: inherit;
   line-height: 1;
@@ -110,111 +86,98 @@
   -webkit-user-select: none;
   flex-shrink: 0;
   vertical-align: middle;
-  transition: background 0.12s ease, color 0.12s ease;
+  isolation: isolate;
+  transition: color 0.12s ease;
 }
 
-/*
- * 兜底层：`.mse-container` 是插件自己加在宿主容器上的类，
- * `.mse-container .mse-btn` 的特异性 (0,2,0) 高于宿主常见的
- * `.markdown-preview-view button` (0,1,1) 与 `button` (0,0,1)。
- *
- * 这一层是**实测得出**的，不是推断 —— 去掉 !important 后，
- * 在带 `.markdown-preview-view button { box-shadow }` 的宿主页上
- * 实测到 box-shadow 被宿主页赢走。特异性必须压过 (0,1,1)。
- */
+.mse-anchor::before,
+.mse-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  box-sizing: border-box;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: color-mix(
+    in srgb,
+    var(--interactive-normal) calc(var(--mse-btn-opacity, 0.1) * 100%),
+    transparent
+  );
+  box-shadow: none;
+  text-shadow: none;
+  pointer-events: none;
+  transition: background 0.12s ease, border-color 0.12s ease;
+}
+
+/* 兜底层：压过宿主页 button 规则（特异性 0,2,0） */
 .mse-container .mse-anchor,
 .mse-container .mse-btn {
-  background: rgba(
-    127,
-    127,
-    127,
-    var(--mse-btn-opacity, 0.06)
-  );
+  background: transparent;
+  border: none;
   box-shadow: none;
   text-shadow: none;
 }
 
-/* 仅 hover 时有微妙的背景变化（和原生一样）
-   v1.0.43: 用类名叠加把特异性提到压过主题的 `button:hover` (0,1,1)，
-   不再需要 !important。 */
 .mse-anchor:hover,
 .mse-btn:hover {
-  background: rgba(
-    127,
-    127,
-    127,
-    var(--mse-btn-hover-opacity, 0.16)
+  color: var(--text-normal);
+}
+
+.mse-anchor:hover::before,
+.mse-btn:hover::before {
+  border-color: var(--background-modifier-border-hover);
+  background: color-mix(
+    in srgb,
+    var(--interactive-hover) calc(var(--mse-btn-hover-opacity, 0.16) * 100%),
+    transparent
   );
-  color: var(--text-normal, #fff);
-  border-color: rgba(127, 127, 127, 0.28);
 }
 
-.mse-container .mse-anchor:hover,
-.mse-container .mse-btn:hover {
-  background: rgba(
-    127,
-    127,
-    127,
-    var(--mse-btn-hover-opacity, 0.16)
-  );
-  color: var(--text-normal, #fff);
-  border-color: rgba(127, 127, 127, 0.28);
+.mse-anchor:active::before,
+.mse-btn:active::before {
+  background: var(--background-modifier-active-hover);
 }
 
-.mse-anchor:active,
-.mse-btn:active {
-  background: rgba(127, 127, 127, 0.28);
-}
-
-.mse-container .mse-anchor:active,
-.mse-container .mse-btn:active {
-  background: rgba(127, 127, 127, 0.28);
-}
-
+.mse-anchor:focus-visible,
 .mse-btn:focus-visible {
-  outline: 2px solid var(--interactive-accent, #5b9dd9);
+  outline: 2px solid var(--interactive-accent);
   outline-offset: -2px;
 }
 
-/* v1.0.20: 强制 mse-btn 正方形（44×44，触控目标下限） */
-.mse-btn {
-  width: var(--mse-btn-size, 44px);
+.mse-btn > *,
+.mse-anchor > * {
+  position: relative;
 }
 
 /* ---------------------------------------------------------------------------
    Anchor：当前倍速 + 下拉图标
    --------------------------------------------------------------------------- */
-/* 用 .mse-btn.mse-anchor 提高特异性：anchor 同时带 .mse-btn，
- * 否则后面的 .mse-btn { width: 44px } 会以同特异性后加载胜出，
- * 把 48px 的 anchor 压回 44px。 */
 .mse-btn.mse-anchor {
-  /* anchor 48px 宽（含 12px chevron 与左右内边距，触控目标 ≥ 44×44） */
-  width: var(--mse-anchor-width, 48px);
-  min-width: var(--mse-anchor-width, 48px);
-  max-width: var(--mse-anchor-width, 48px);
-  padding: 0 4px;
+  width: var(--mse-anchor-width, 60px);
+  min-width: var(--mse-anchor-width, 60px);
+  max-width: var(--mse-anchor-width, 60px);
+  padding: 0 var(--size-4-1);
   font-weight: 500;
-  font-size: 11px;
+  font-size: var(--font-ui-small);
   font-variant-numeric: tabular-nums;
-  color: var(--text-normal, #ccc);
-  gap: 2px;
-  letter-spacing: -0.3px;
-}
-.mse-anchor:hover {
-  border-color: rgba(127, 127, 127, 0.45);
+  color: var(--text-normal);
+  gap: var(--size-4-1);
 }
 .mse-anchor-speed { line-height: 1; }
 .mse-anchor-icon {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  opacity: 0.55;
-  width: 12px;
-  height: 12px;
+  opacity: 0.7;
+  width: var(--mse-anchor-icon-size);
+  height: var(--mse-anchor-icon-size);
+  color: currentcolor;
 }
 .mse-anchor-icon svg {
-  width: 12px;
-  height: 12px;
+  width: var(--mse-anchor-icon-size);
+  height: var(--mse-anchor-icon-size);
   display: block;
 }
 
@@ -226,7 +189,6 @@
   flex-direction: row;
   align-items: center;
   gap: var(--mse-gap, 4px);
-  /* v1.0.26: box-sizing border-box + 默认 width 0 */
   box-sizing: border-box;
   width: 0;
   min-width: 0;
@@ -235,11 +197,9 @@
   transition: width 0.25s cubic-bezier(0.4, 0, 0.2, 1);
 }
 .mse-controls-wrap.mse-always-expand .mse-toolbar {
-  /* v1.0.25: alwaysExpand 时由 JS 设置 width */
   pointer-events: auto;
 }
 .mse-toolbar > * {
-  /* 子元素不会因 toolbar width 0 而溢出 */
   flex-shrink: 0;
 }
 
@@ -249,14 +209,6 @@
   align-items: center;
   gap: var(--mse-gap, 4px);
   padding: 0;
-  /*
-   * v1.0.43: 去掉 !important，改用类名叠加提高特异性。
-   *
-   * 这些 <button> 位于用户的 Markdown 视图里，宿主页可能写
-   * `button { background: ...; border: ... }` (0,0,1) 或
-   * `.some-wrapper button` (0,1,1)。用 `.mse-toolbar .mse-cluster` (0,2,0)
-   * 已经压过后者。
-   */
   background: none;
   border: none;
   box-shadow: none;
@@ -271,187 +223,201 @@
 .mse-btn {
   width: var(--mse-btn-size, 44px);
   min-width: var(--mse-btn-size, 44px);
-  font-size: 13px;
+  font-size: var(--font-ui-small);
 }
 .mse-btn svg {
-  width: 18px;
-  height: 18px;
+  width: var(--mse-btn-icon-size);
+  height: var(--mse-btn-icon-size);
   flex-shrink: 0;
   display: block;
 }
 
-/* 按住倍速激活态
-   v1.0.43: 用 `.mse-btn.mse-hold-speed.is-active` (0,3,0) 提高特异性，
-   不再需要 !important —— 它必须压过 `.mse-btn:hover` (0,2,0)，
-   因为按住时指针还在按钮上。 */
+/* 按住倍速激活态：accent 底 + 反白图标 */
 .mse-btn.mse-hold-speed.is-active {
-  background: var(--interactive-accent, rgba(120,160,220,0.3));
-  color: var(--text-on-accent, #fff);
+  color: var(--text-on-accent);
+}
+.mse-btn.mse-hold-speed.is-active::before,
+.mse-btn.mse-hold-speed.is-active:hover::before {
+  background: var(--interactive-accent);
+  border-color: transparent;
 }
 
 /* ---------------------------------------------------------------------------
-   浮动菜单 — Obsidian 原生风格：扁平列表
+   倍速菜单 — 三列网格 + 原生浮层材质
    --------------------------------------------------------------------------- */
 .mse-menu {
-  position: absolute;
-  z-index: var(--layer-menu, 65);
-  min-width: 88px;
-  max-width: 140px;
-  /* 回退上限；showAdjustMenu 会按视口可用高度写入 inline max-height */
-  max-height: calc(100vh - 32px);
+  --mse-menu-item-size: 44px;
+
+  position: fixed;
+  z-index: var(--layer-menu);
+  box-sizing: border-box;
+  width: min(240px, calc(100vw - var(--size-4-4)));
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--size-4-1);
+  max-height: calc(100vh - var(--size-4-4));
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 6px 0;
-  border-radius: 6px;
-  background: var(--background-primary, #1e1e1e);
-  border: 1px solid var(--background-modifier-border, rgba(127,127,127,0.18));
-  box-shadow: none;
-  font-size: 13px;
-  color: var(--text-normal, #ccc);
+  padding: var(--size-4-2);
+  border-radius: var(--radius-m);
+  background: var(--background-secondary);
+  border: 1px solid var(--background-modifier-border-hover);
+  box-shadow: var(--shadow-l);
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
   pointer-events: auto;
-  transform-origin: top left;
   animation: mse-menu-in 0.1s ease-out;
 }
+
+.mse-menu--empty {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--size-4-2);
+  padding: var(--size-4-3);
+}
+
+.mse-menu-empty-title {
+  font-size: var(--font-ui-small);
+  font-weight: 600;
+  color: var(--text-normal);
+}
+
+.mse-menu-empty-hint {
+  font-size: var(--font-ui-smaller);
+  line-height: 1.45;
+  color: var(--text-muted);
+}
+
 @keyframes mse-menu-in {
   from { opacity: 0; transform: translateY(-3px); }
   to   { opacity: 1; transform: translateY(0); }
 }
-.mse-menu-header {
-  padding: 3px 12px;
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  color: var(--text-muted, #777);
-  border: none;
-}
+
 .mse-menu .mse-menu-item {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
   box-sizing: border-box;
   width: 100%;
-  min-height: 44px;
-  padding: 10px 12px;
-  /*
-   * v1.0.43: 去掉 !important。
-   * `.mse-menu .mse-menu-item` (0,2,0) 已经压过宿主页的 `button` (0,0,1)
-   * 与 `.mse-menu button` (0,1,1)。
-   */
+  min-width: var(--mse-menu-item-size);
+  min-height: var(--mse-menu-item-size);
+  margin: 0;
+  padding: var(--size-4-2) var(--size-4-1);
   border: none;
-  border-radius: 0;
+  border-radius: var(--radius-s);
   box-shadow: none;
   background: transparent;
-  color: var(--text-normal, #ccc);
-  font-size: 13px;
+  color: var(--text-normal);
+  font-size: var(--font-ui-small);
   font-family: inherit;
+  line-height: 1.2;
   cursor: pointer;
-  text-align: left;
+  text-align: center;
   user-select: none;
   -webkit-user-select: none;
   transition: background 0.08s ease, color 0.08s ease;
 }
+
 .mse-menu .mse-menu-item:hover {
-  background: var(--background-modifier-hover, rgba(255,255,255,0.05));
+  background: var(--background-modifier-hover);
 }
+
 .mse-menu .mse-menu-item.is-active {
-  background: var(--background-modifier-hover, rgba(255,255,255,0.08));
-  color: var(--text-normal, #fff);
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+  box-shadow: inset 0 0 0 2px
+    color-mix(in srgb, var(--interactive-accent) 65%, var(--text-normal));
   font-weight: 600;
 }
+
 .mse-menu .mse-menu-item.is-active:hover {
-  background: var(--background-modifier-hover, rgba(255,255,255,0.10));
+  background: var(--background-modifier-active-hover);
 }
+
 .mse-menu .mse-menu-item:focus-visible {
-  background: var(--background-modifier-hover, rgba(255,255,255,0.05));
-  outline: 2px solid var(--interactive-accent, #5b9dd9);
+  outline: 2px solid
+    color-mix(in srgb, var(--interactive-accent) 65%, var(--text-normal));
   outline-offset: -2px;
 }
-.mse-menu .mse-menu-item--empty {
-  color: var(--text-muted);
-  cursor: default;
-  font-style: italic;
-  padding: 8px 12px;
-  text-align: center;
+
+.mse-menu .mse-menu-empty-action {
+  border: 1px solid
+    color-mix(in srgb, var(--interactive-accent) 65%, var(--text-normal));
+  border-radius: var(--radius-m);
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  font-weight: 600;
 }
-.mse-menu .mse-menu-check {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  flex-shrink: 0;
-  opacity: 0.55;
+
+.mse-menu .mse-menu-empty-action:hover {
+  background: var(--interactive-hover);
 }
+
 .mse-menu .mse-menu-speed {
   font-variant-numeric: tabular-nums;
-  flex: 1;
 }
 
 /* ---------------------------------------------------------------------------
-   设置面板
+   窄容器布局：控件换行在上、媒体整行在下，绝不溢出视口
    --------------------------------------------------------------------------- */
-.mse-settings-section {
-  margin-top: 24px;
-  padding-top: 16px;
-  border-top: 1px solid var(--background-modifier-border);
+.mse-container.mse-container-narrow {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
 }
-.mse-settings-section:first-of-type {
-  margin-top: 12px;
+.mse-container.mse-container-narrow .mse-controls-wrap {
+  position: relative;
+  order: -1;
+  left: auto;
+  top: auto;
+  bottom: auto;
+  width: 100%;
+  max-width: 100%;
+  padding: var(--mse-wrap-padding) 0;
+  flex-wrap: wrap;
+  row-gap: var(--mse-gap);
 }
-/* v1.0.40: 标题改用 Setting().setHeading() 渲染，类挂在 setting-item 上，
-   字号作用到 .setting-item-name（兼容其内部是否再嵌 h3）。 */
-.mse-settings-heading {
-  margin: 0 0 6px 0;
+.mse-container.mse-container-narrow .mse-controls-wrap:not(.mse-expanded) .mse-toolbar {
+  display: none;
 }
-.mse-settings-heading .setting-item-name,
-.mse-settings-heading .setting-item-name h3 {
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--text-normal);
-  letter-spacing: -0.2px;
+.mse-container.mse-container-narrow .mse-toolbar {
+  width: auto;
+  max-width: 100%;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  overflow: visible;
+  transition: none;
 }
-.mse-settings-subheading {
-  margin: 16px 0 4px 0;
+.mse-container.mse-container-narrow .mse-toolbar .mse-cluster {
+  flex-wrap: wrap;
+  max-width: 100%;
 }
-.mse-settings-subheading .setting-item-name,
-.mse-settings-subheading .setting-item-name h3 {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-normal);
-}
-.mse-settings-hint {
-  margin: 0 0 12px 0;
-  color: var(--text-muted);
-  font-size: 12px;
-  line-height: 1.5;
-}
-.mse-textarea {
-  width: 280px;
-  min-height: 140px;
-  font-family: var(--font-monospace, monospace);
-  font-size: 12px;
-  line-height: 1.5;
-  padding: 8px 10px;
-  border-radius: 6px;
-  resize: vertical;
+.mse-container.mse-container-narrow audio,
+.mse-container.mse-container-narrow video {
+  margin-left: 0;
+  width: 100%;
+  max-width: 100%;
+  transition: none;
 }
 
 /* ---------------------------------------------------------------------------
-   设置面板：按钮配置分组（v1.0.27，重构于 v1.0.33）
+   设置面板：按钮列表
    --------------------------------------------------------------------------- */
+.mse-settings-tab {
+  --mse-settings-touch-target: 44px;
+}
 
-/* 按钮配置：每一行同时承载拖拽排序与启用开关 */
+.mse-settings-tab textarea {
+  min-width: min(280px, 100%);
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+}
 
 /*
- * 声明式设置里的自定义块（按钮列表 / 按钮外观）。
- *
- * Obsidian 的 .setting-item 默认是横向 flex，.setting-item-control 是
- * flex:1、text-align:end、justify-content:flex-end，且 .setting-item-info
- * 在空着时仍占位 —— 自定义块因此会被压到半栏或右侧。这里把外层行改为
- * block、隐藏空的 infoEl、让 controlEl 占满整行并左对齐。
- * 选择器带上 .setting-group 与 .setting-item，保证特异性压过宿主样式，
- * 不依赖样式表加载顺序。
+ * 声明式设置里的「按钮列表」自定义块：占满整行。
+ * 选择器带上 .setting-group 与 .setting-item，保证特异性压过宿主样式。
  */
 .setting-group .setting-item.mse-button-list-block,
 .mse-button-list-block {
@@ -476,53 +442,53 @@
   text-align: left;
 }
 
-/*
- * 「按钮外观」自定义块：render 回调往 outer Setting 的 controlEl 里塞了
- * 三行 Setting（子标题 + 两个透明度滑块）。controlEl 默认是横向 flex，
- * 三行会被并排成多列，把信息列挤成孤字换行。这里改为纵向铺满、左对齐。
- */
-.setting-group .setting-item.mse-appearance-group,
-.mse-appearance-group {
+/* 自定义倍速列表：名称与说明在上、textarea 整行在下（消除左侧空白带） */
+.setting-group .setting-item.mse-custom-speeds-block,
+.mse-custom-speeds-block {
   display: block;
 }
-.setting-group .setting-item.mse-appearance-group > .setting-item-info,
-.mse-appearance-group > .setting-item-info {
-  display: none;
+.setting-group .setting-item.mse-custom-speeds-block > .setting-item-info,
+.mse-custom-speeds-block > .setting-item-info {
+  width: 100%;
+  margin-bottom: var(--size-4-2);
+  text-align: left;
 }
-.setting-group .setting-item.mse-appearance-group > .setting-item-control,
-.mse-appearance-group > .setting-item-control {
+.setting-group .setting-item.mse-custom-speeds-block > .setting-item-control,
+.mse-custom-speeds-block > .setting-item-control {
   display: flex;
   flex: 0 0 100%;
   flex-direction: column;
   align-items: stretch;
   justify-content: flex-start;
-  gap: 0;
+  gap: var(--size-4-2);
   box-sizing: border-box;
   width: 100%;
   max-width: none;
   margin-inline: 0;
   text-align: left;
 }
-.setting-group .setting-item.mse-appearance-group > .setting-item-control > .setting-item,
-.mse-appearance-group > .setting-item-control > .setting-item {
+.mse-custom-speeds-input {
   box-sizing: border-box;
   width: 100%;
-  max-width: none;
-  text-align: left;
+  min-height: 0;
+  font-family: var(--font-monospace);
+  font-size: var(--font-ui-small);
+  line-height: 1.5;
+  padding: var(--size-4-2);
+  border-radius: var(--radius-s);
+  resize: vertical;
 }
-.setting-group .setting-item.mse-appearance-group > .setting-item-control > .setting-item .setting-item-info,
-.mse-appearance-group > .setting-item-control > .setting-item .setting-item-info {
-  flex: 1 1 auto;
-  min-width: 180px;
-  text-align: left;
+.mse-custom-speeds-error {
+  display: none;
+  color: color-mix(in srgb, var(--text-error) 65%, var(--text-normal));
+  font-size: var(--font-ui-smaller);
+  line-height: 1.45;
 }
-.setting-group .setting-item.mse-appearance-group > .setting-item-control > .setting-item .setting-item-control,
-.mse-appearance-group > .setting-item-control > .setting-item .setting-item-control {
-  flex: 0 0 auto;
-  justify-content: flex-end;
-  width: auto;
-  max-width: 50%;
-  text-align: left;
+.mse-custom-speeds-error--visible {
+  display: block;
+}
+.mse-custom-speeds-input[aria-invalid="true"] {
+  border-color: color-mix(in srgb, var(--text-error) 65%, var(--text-normal));
 }
 
 .mse-button-list-wrap {
@@ -531,10 +497,10 @@
 .mse-button-order-list {
   box-sizing: border-box;
   width: 100%;
-  margin-top: 8px;
-  margin-bottom: 12px;
+  margin-top: var(--size-4-2);
+  margin-bottom: 0;
   border: 1px solid var(--background-modifier-border);
-  border-radius: 8px;
+  border-radius: var(--radius-m);
   overflow: hidden;
   background: var(--background-primary);
   text-align: left;
@@ -542,14 +508,13 @@
 .mse-button-order-row {
   display: flex;
   align-items: center;
-  min-height: 52px;
-  padding: 8px 12px;
+  padding: var(--size-4-2) var(--size-4-3);
   border-bottom: 1px solid var(--background-modifier-border);
-  cursor: grab;
+  cursor: default;
   transition: background 0.12s ease;
   user-select: none;
   justify-content: flex-start;
-  gap: 12px;
+  gap: var(--size-4-3);
 }
 .mse-button-order-row:last-child { border-bottom: none; }
 .mse-button-order-row:hover { background: var(--background-modifier-hover); }
@@ -562,39 +527,51 @@
   box-shadow: inset 0 2px 0 var(--interactive-accent);
 }
 .mse-button-order-handle {
-  width: 24px;
-  margin-right: 0;
-  font-size: 18px;
-  line-height: 1;
+  --icon-size: 18px;
+
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-4-6);
+  height: var(--mse-settings-touch-target);
+  flex: 0 0 auto;
   color: var(--text-faint);
   cursor: grab;
-  text-align: center;
-  flex: 0 0 auto;
 }
 .mse-button-order-handle:active { cursor: grabbing; }
-/* 键盘 / 触摸排序按钮：44×44 触控目标 */
+.mse-order-btn svg,
+.mse-button-order-handle svg {
+  width: var(--icon-size, 18px);
+  height: var(--icon-size, 18px);
+  display: block;
+}
+
+/* 键盘 / 触摸排序按钮：44×44 触控目标，幽灵图标按钮（不抢内容视觉重量） */
 .mse-button-order-move {
   display: flex;
   flex: 0 0 auto;
-  gap: 4px;
+  gap: var(--size-4-1);
 }
 .mse-order-btn {
+  --icon-size: 18px;
+
   display: inline-flex;
   align-items: center;
   justify-content: center;
   box-sizing: border-box;
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+  width: var(--mse-settings-touch-target);
+  height: var(--mse-settings-touch-target);
+  min-width: var(--mse-settings-touch-target);
+  min-height: var(--mse-settings-touch-target);
   padding: 0;
-  border: 1px solid var(--background-modifier-border);
-  border-radius: 6px;
+  border: none;
+  border-radius: var(--radius-s);
   background: transparent;
   color: var(--text-muted);
-  font-size: 16px;
+  font-size: var(--font-ui-medium);
   line-height: 1;
   cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
 }
 .mse-order-btn:hover:not(:disabled) {
   background: var(--background-modifier-hover);
@@ -602,7 +579,7 @@
 }
 .mse-order-btn:focus-visible {
   outline: 2px solid var(--interactive-accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 .mse-order-btn:disabled {
   opacity: 0.35;
@@ -613,101 +590,120 @@
   flex: 1;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: var(--size-4-1);
   margin-left: 0;
   text-align: left;
+  cursor: pointer;
 }
 .mse-button-order-label {
-  font-size: 13px;
+  font-size: var(--font-ui-medium);
   color: var(--text-normal);
 }
 .mse-button-order-desc {
   overflow: hidden;
   color: var(--text-muted);
-  font-size: 11px;
+  font-size: var(--font-ui-smaller);
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mse-button-order-toggle {
+
+/* 44×44 触控区包住原生复选框 */
+.mse-button-order-toggle-hit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--mse-settings-touch-target);
+  height: var(--mse-settings-touch-target);
   flex: 0 0 auto;
-  margin-left: 0;
+  border-radius: var(--radius-s);
   cursor: pointer;
 }
-
-/* 子设置区：当按钮关闭时折叠显示 */
-.mse-button-sub {
-  margin: -4px 12px 12px 36px;
-  padding: 10px 12px;
-  border-left: 2px solid var(--background-modifier-border);
-  background: var(--background-secondary);
-  border-radius: 0 6px 6px 0;
+.mse-button-order-toggle-hit:hover {
+  background: var(--background-modifier-hover);
 }
-.mse-button-sub-head {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-  color: var(--text-faint);
-  margin-bottom: 8px;
+.mse-button-order-toggle {
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--interactive-accent);
 }
-.mse-button-sub-body .setting-item {
-  border-top: 1px solid var(--background-modifier-border);
-  padding: 8px 0;
-}
-.mse-button-sub-body .setting-item:first-child {
-  border-top: none;
-  padding-top: 0;
+.mse-button-order-toggle:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
 }
 
-/* 按钮列表底部：说明 + 还原默认值 */
-.mse-button-list-wrap .mse-footer-row {
-  border-top: none;
-  padding-top: 4px;
+/* 按钮列表底部：与列表同属一张卡片，上下内边距对称 */
+.mse-button-order-footer {
+  padding: var(--size-4-2) var(--size-4-3);
+  background: var(--background-primary);
+}
+.mse-button-order-footer .setting-item,
+.mse-button-order-footer .mse-footer-row {
+  border: none;
+  margin: 0;
+  padding: 0;
   width: 100%;
+  background: transparent;
 }
-.mse-button-list-wrap .mse-footer-row .setting-item-control {
+.mse-button-order-footer .setting-item-control,
+.mse-button-order-footer .mse-footer-row .setting-item-control {
   justify-content: flex-start;
   width: 100%;
   max-width: none;
   margin-inline-start: 0;
+  padding: 0;
   text-align: left;
 }
-/*
- * 未启用的按钮行：不用整体 opacity 压暗（会把行名 / 说明对比度压到 ~1.5:1）。
- * 保留 --text-muted 级别文字，用删除线 + 空复选框表达「未启用」；
- * 上移 / 下移箭头按可移动性单独置灰。
- */
+.mse-button-order-footer .setting-item-info,
+.mse-footer-row .setting-item-info {
+  display: none;
+}
+
+/* 未启用的按钮行：变灰 + 空复选框（不用删除线，避免切开中文笔画） */
 .mse-button-order-row--disabled .mse-button-order-label {
   color: var(--text-muted);
-  text-decoration: line-through;
 }
 .mse-button-order-row--disabled .mse-button-order-desc {
   color: var(--text-muted);
 }
+
+/* ---------------------------------------------------------------------------
+   设置页校验与禁用态
+   --------------------------------------------------------------------------- */
+.mse-settings-tab .setting-item-error {
+  /* 原色在浅色 #fafafa 上只有 4.03:1；向正文色收一档，两套主题都 >= 4.5:1 */
+  color: color-mix(in srgb, var(--text-error) 65%, var(--text-normal));
+}
+.mse-settings-tab input:invalid,
+.mse-settings-tab textarea:invalid,
+.mse-settings-tab input[aria-invalid="true"],
+.mse-settings-tab textarea[aria-invalid="true"] {
+  border-color: var(--text-error);
+}
+.mse-settings-tab .setting-item.is-disabled .checkbox-container,
+.mse-settings-tab .setting-item.mod-disabled .checkbox-container,
+.mse-settings-tab .checkbox-container.is-disabled,
+.mse-settings-tab .checkbox-container[aria-disabled="true"] {
+  background-color: var(--background-modifier-border-hover);
+  opacity: 0.55;
+  filter: grayscale(1);
+  cursor: not-allowed;
+}
+.mse-settings-tab .setting-item.is-disabled .setting-item-name,
+.mse-settings-tab .setting-item.mod-disabled .setting-item-name {
+  color: var(--text-muted);
+}
+
 @media (max-width: 480px) {
-  /*
-   * 窄屏不缩小触控目标：按钮保持 44×44、anchor 48×48。
-   * 宽度只由 CSS 变量决定，JS 读取同一组变量，窄屏不会再出现两套尺寸。
-   */
-  .mse-textarea {
+  .mse-settings-tab textarea {
+    min-width: 0;
     width: 100%;
-    max-width: 280px;
   }
 }
 
 /* ---------------------------------------------------------------------------
-   v1.0.40: lint 合规 — 静态样式统一由 CSS 类提供（不再写 inline style）
+   祖先容器工具类（禁止在滚动容器上加：issue #1）
    --------------------------------------------------------------------------- */
-
-/* 祖先容器工具类：防止工具栏被 overflow:hidden / clip 裁剪 / absolute 定位参照
- *
- * 只由 ensureAncestorsVisible 加在 overflow-y 为 hidden / clip 的媒体嵌入容器上。
- * 滚动容器（auto / scroll）与宿主最外层容器（.markdown-preview-view /
- * .view-content）永远不加 —— 否则会破坏阅读视图的滚动能力（issue #1）。
- *
- * `.foo.foo` 的特异性 (0,2,0) 用来压过主题对这些嵌入容器的 (0,1,0) 规则。
- */
 .mse-ancestor-overflow-visible.mse-ancestor-overflow-visible {
   overflow: visible;
 }
@@ -715,25 +711,22 @@
   position: relative;
 }
 
-/* "前进 10s" 图标 = "后退 10s" 图形水平镜像 */
-.mse-icon-flip-x {
-  transform: scaleX(-1);
-}
-
-/* 倍速菜单未选中项的勾选占位（保持行对齐） */
-.mse-menu-check-ph {
-  display: inline-block;
-  width: 14px;
-  height: 14px;
-}
-
-/* 按钮列表底部行：隐藏左侧文字，只留"重置"按钮 */
-.mse-footer-row .setting-item-info {
-  display: none;
-}
-
-/* 声明式数值校验错误：浅色主题默认 --text-warning (#ec7500) 对比不足，
- * 仅在本插件设置页内加深一档 (#b45309 ≈ 5:1)。深色主题保持宿主 --text-warning。 */
-.theme-light .mse-settings-tab .setting-item-error {
-  color: #b45309;
+/* ---------------------------------------------------------------------------
+   减少动态效果
+   --------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .mse-container audio,
+  .mse-container video,
+  .mse-toolbar,
+  .mse-anchor,
+  .mse-btn,
+  .mse-anchor::before,
+  .mse-btn::before,
+  .mse-menu,
+  .mse-menu .mse-menu-item,
+  .mse-button-order-row,
+  .mse-order-btn {
+    transition: none;
+    animation: none;
+  }
 }

@@ -1,8 +1,10 @@
 import {
   App,
+  Notice,
   PluginSettingTab,
   Setting,
   SliderComponent,
+  setIcon,
   type SettingDefinitionItem,
 } from "obsidian";
 import { t } from "./i18n";
@@ -15,6 +17,7 @@ import {
   SKIP_MIN,
   SPEED_MAX,
   SPEED_MIN,
+  analyzeCustomSpeedsInput,
   formatCustomSpeeds,
   normalizeMinDurationSeconds,
   normalizeSkipSeconds,
@@ -47,12 +50,11 @@ import {
 export type ButtonId = "skipBack" | "skipForward" | "holdSpeed" | "playPause";
 
 /**
- * 按钮元数据：显示名称、描述、默认启用状态
+ * 按钮元数据：显示名称、默认启用状态
  */
 export interface ButtonMeta {
   id: ButtonId;
   name: string;
-  description: string;
   defaultEnabled: boolean;
 }
 
@@ -60,25 +62,21 @@ export const BUTTON_META: ButtonMeta[] = [
   {
     id: "skipBack",
     name: t("btnSkipBack"),
-    description: t("btnSkipBackDesc"),
     defaultEnabled: true,
   },
   {
     id: "skipForward",
     name: t("btnSkipFwd"),
-    description: t("btnSkipFwdDesc"),
     defaultEnabled: true,
   },
   {
     id: "holdSpeed",
     name: t("btnTempSpeed"),
-    description: t("btnTempSpeedDesc"),
     defaultEnabled: true,
   },
   {
     id: "playPause",
     name: t("btnPlayPause"),
-    description: t("btnPlayPauseDesc"),
     defaultEnabled: false,
   },
 ];
@@ -117,7 +115,7 @@ export const DEFAULT_SETTINGS: MediaSpeedEnhancerSettings = {
     BUTTON_META.map((b) => [b.id, b.defaultEnabled])
   ) as Record<ButtonId, boolean>,
   buttonOrder: BUTTON_META.map((b) => b.id),
-  buttonOpacity: 6,
+  buttonOpacity: 10,
   buttonHoverOpacity: 16,
 };
 
@@ -125,11 +123,9 @@ export const DEFAULT_SETTINGS: MediaSpeedEnhancerSettings = {
 
 /**
  * 设置页面：自上而下连贯阅读。
- *  1. 按钮     - 按钮列表（拖拽 + 启用）+ 按钮外观
- *  2. 倍速     - 临时倍速 / 自定义倍速 / 全局倍速同步
- *  3. 跳转     - 后退/前进秒数
- *  4. 工具栏   - 自动隐藏 / 最短时长过滤
- *  5. 兼容性   - 触摸优化
+ *  1. 按钮（无分组标题）- 按钮列表 / 跳转秒数 / 按钮背景透明度 / 悬停透明度
+ *  2. 倍速             - 临时加速倍数 / 自定义倍速列表 / 全局倍速同步
+ *  3. 工具栏           - 自动隐藏 / 最短时长过滤 / 顺序播放 / 触摸优化
  *
  * ## 唯一渲染路径：声明式设置
  *
@@ -169,24 +165,50 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
    * 作为 `render` 自定义块挂进声明式定义，由 {@link renderButtonList} 绘制。
    */
   getSettingDefinitions(): SettingDefinitionItem[] {
-    // 供插件 CSS 限定作用域（例如浅色主题的校验错误文字颜色）。
+    // 供插件 CSS 限定作用域（校验错误、禁用开关等）。
     if (this.containerEl) this.containerEl.addClass("mse-settings-tab");
     return [
       {
+        // Wave 2：第一个分区不加标题。按钮列表与跳转秒数、按钮外观同属「按钮」。
         type: "group",
-        heading: t("headingButtons"),
         items: [
           {
             name: t("headingButtonList"),
             desc: t("dragHint"),
             searchable: false,
-            render: (setting: Setting) => this.renderButtonListBlock(setting),
+            render: (setting: Setting) => {
+              this.renderButtonListBlock(setting);
+            },
           },
           {
-            name: t("headingButtonAppearance"),
+            name: t("labelSkipSeconds"),
+            desc: t("descSkipSeconds"),
+            control: {
+              key: "skipSeconds",
+              type: "number",
+              step: 1,
+              defaultValue: DEFAULT_SETTINGS.skipSeconds,
+              validate: (value: number) =>
+                this.validateSpeed(value, SKIP_MIN, SKIP_MAX, 1),
+              // 两个跳转按钮都关掉时，跳转秒数就没有意义。
+              disabled: () =>
+                !this.plugin.settings.enabledButtons.skipBack &&
+                !this.plugin.settings.enabledButtons.skipForward,
+            },
+          },
+          {
+            name: t("labelBgOpacity"),
             desc: t("descBgOpacity"),
-            searchable: false,
-            render: (setting: Setting) => this.renderAppearanceGroup(setting),
+            render: (setting: Setting) => {
+              this.renderOpacityRow(setting, "buttonOpacity");
+            },
+          },
+          {
+            name: t("labelHoverOpacity"),
+            desc: t("descHoverOpacity"),
+            render: (setting: Setting) => {
+              this.renderOpacityRow(setting, "buttonHoverOpacity");
+            },
           },
         ],
       },
@@ -200,12 +222,11 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
             control: {
               key: "tempSpeed",
               type: "number",
-              min: SPEED_MIN,
-              max: SPEED_MAX,
               step: 0.25,
               defaultValue: DEFAULT_SETTINGS.tempSpeed,
-              validate: (value: number) => this.validateSpeed(value, SPEED_MIN, SPEED_MAX),
-              // 「按住倍速」按钮被关掉时，临时倍速这一项就没有意义。
+              validate: (value: number) =>
+                this.validateSpeed(value, SPEED_MIN, SPEED_MAX, 0.25),
+              // 「按住临时加速」按钮被关掉时，临时加速倍数这一项就没有意义。
               // 声明式路径没有「拿到 Setting 引用再 setDisabled」的位置，
               // 用 control.disabled 谓词表达 —— 它在每次渲染时求值。
               disabled: () => !this.plugin.settings.enabledButtons.holdSpeed,
@@ -214,11 +235,8 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
           {
             name: t("labelCustomSpeeds"),
             desc: t("descCustomSpeeds", { min: SPEED_MIN, max: SPEED_MAX }),
-            control: {
-              key: "customSpeedsText",
-              type: "textarea",
-              rows: 10,
-              defaultValue: formatCustomSpeeds(DEFAULT_CUSTOM_SPEEDS),
+            render: (setting: Setting) => {
+              this.renderCustomSpeedsBlock(setting);
             },
           },
           {
@@ -228,29 +246,6 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
               key: "globalSync",
               type: "toggle",
               defaultValue: DEFAULT_SETTINGS.globalSync,
-            },
-          },
-        ],
-      },
-      {
-        type: "group",
-        heading: t("headingSkip"),
-        items: [
-          {
-            name: t("labelSkipSeconds"),
-            desc: t("descSkipSeconds"),
-            control: {
-              key: "skipSeconds",
-              type: "number",
-              min: SKIP_MIN,
-              max: SKIP_MAX,
-              step: 1,
-              defaultValue: DEFAULT_SETTINGS.skipSeconds,
-              validate: (value: number) => this.validateSpeed(value, SKIP_MIN, SKIP_MAX),
-              // 两个跳转按钮都关掉时，跳转秒数就没有意义。
-              disabled: () =>
-                !this.plugin.settings.enabledButtons.skipBack &&
-                !this.plugin.settings.enabledButtons.skipForward,
             },
           },
         ],
@@ -283,12 +278,10 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
             control: {
               key: "minDurationSeconds",
               type: "number",
-              min: MIN_DURATION_MIN,
-              max: MIN_DURATION_MAX,
               step: 1,
               defaultValue: DEFAULT_SETTINGS.minDurationSeconds,
               validate: (value: number) =>
-                this.validateSpeed(value, MIN_DURATION_MIN, MIN_DURATION_MAX),
+                this.validateSpeed(value, MIN_DURATION_MIN, MIN_DURATION_MAX, 1),
               // 最短时长过滤没开时，阈值没有意义。
               disabled: () => !this.plugin.settings.enableMinDuration,
             },
@@ -313,12 +306,6 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
               disabled: () => !this.plugin.settings.enableSequentialPlay,
             },
           },
-        ],
-      },
-      {
-        type: "group",
-        heading: t("headingCompat"),
-        items: [
           {
             name: t("labelTouch"),
             desc: t("descTouch"),
@@ -352,6 +339,7 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
    */
   override async setControlValue(key: string, value: unknown): Promise<void> {
     const settings = this.plugin.settings as unknown as Record<string, unknown>;
+    let customSpeedsSaved = false;
 
     switch (key) {
       case "tempSpeed": {
@@ -369,6 +357,7 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
         // 而且那种值本身也没有意义。
         const parsed = parseCustomSpeeds(typeof value === "string" ? value : "");
         settings.customSpeeds = parsed;
+        customSpeedsSaved = true;
         break;
       }
       case "skipSeconds": {
@@ -409,10 +398,21 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
 
     await this.plugin.saveSettings();
 
+    if (customSpeedsSaved) {
+      new Notice(t("noticeCustomSpeedsSaved"));
+    }
+    if (key === "enableSequentialPlay" && this.plugin.settings.enableSequentialPlay) {
+      new Notice(t("noticeSequentialEnabled"));
+    }
+
     // 需要立刻反映到已注入的工具栏上的设置：
     // 按钮 label 会用新的 skipSeconds，外观用新的透明度。
     if (key === "skipSeconds" || key === "toolbarAutoHide" || key === "globalSync") {
       await this.plugin.refreshAllToolbars();
+    }
+    if (key === "skipSeconds" && this.buttonListContainer) {
+      // 按钮列表行里的说明含「后退 N 秒 / 前进 N 秒」，同步刷新
+      this.renderButtonList(this.buttonListContainer);
     }
 
     // 两个父开关会改变子项的 disabled 谓词：
@@ -428,60 +428,139 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
    *
    * 返回空字符串表示接受；返回非空字符串会被 Obsidian 显示在控件下方。
    */
-  private validateSpeed(value: number, min: number, max: number): string | void {
+  private validateSpeed(
+    value: number,
+    min: number,
+    max: number,
+    step?: number
+  ): string | void {
     if (!Number.isFinite(value)) return t("errNotANumber");
-    if (value < min || value > max) return t("errOutOfRange", { min, max });
+    if (value < min || value > max) {
+      return step !== undefined
+        ? t("errOutOfRangeStep", { min, max, step })
+        : t("errOutOfRange", { min, max });
+    }
     return undefined;
   }
 
   /**
-   * 「按钮外观」分组（背景透明度 / 悬停透明度）。
+   * 自定义倍速列表的内联错误文案：列出全部非法行并说明未保存。
+   * 返回空字符串表示输入合法。
+   */
+  private customSpeedsErrorMessage(input: string): string {
+    const analysis = analyzeCustomSpeedsInput(input);
+    if (analysis.invalidLines.length > 0) {
+      const lines = analysis.invalidLines
+        .map((item) =>
+          t("errCustomSpeedLineItem", { line: item.line, value: item.value })
+        )
+        .join(t("listSeparator"));
+      return t("errCustomSpeedsInvalid", {
+        lines,
+        min: SPEED_MIN,
+        max: SPEED_MAX,
+      });
+    }
+    if (analysis.validCount === 0) return t("errCustomSpeedsEmpty");
+    return "";
+  }
+
+  /**
+   * 自定义倍速列表自定义块：名称/说明在上、整宽 textarea 在下，
+   * 输入时内联列出全部非法行，离开输入框且合法时保存并 Toast 反馈。
+   */
+  private renderCustomSpeedsBlock(setting: Setting): void {
+    setting.settingEl.addClass("mse-custom-speeds-block");
+    const initialText = formatCustomSpeeds(this.plugin.settings.customSpeeds);
+    let lastSavedText = initialText;
+
+    const textarea = setting.controlEl.createEl("textarea", {
+      cls: "mse-custom-speeds-input",
+      attr: {
+        rows: "15",
+        spellcheck: "false",
+        "aria-label": t("labelCustomSpeeds"),
+      },
+    });
+    textarea.value = initialText;
+
+    const errorEl = setting.controlEl.createDiv({
+      cls: "mse-custom-speeds-error",
+      attr: { role: "alert", "aria-live": "polite" },
+    });
+    const errorId = "mse-custom-speeds-error";
+    errorEl.id = errorId;
+    textarea.setAttribute("aria-describedby", errorId);
+
+    const showError = (message: string) => {
+      errorEl.setText(message);
+      errorEl.classList.toggle(
+        "mse-custom-speeds-error--visible",
+        message.length > 0
+      );
+      textarea.setAttribute("aria-invalid", message.length > 0 ? "true" : "false");
+    };
+
+    const validateInput = () => {
+      const message = this.customSpeedsErrorMessage(textarea.value);
+      showError(message);
+      return message.length === 0;
+    };
+
+    textarea.addEventListener("input", () => {
+      validateInput();
+    });
+
+    const persist = async () => {
+      if (!validateInput()) return;
+      const text = textarea.value;
+      if (text === lastSavedText) return;
+      const parsed = parseCustomSpeeds(text);
+      this.plugin.settings.customSpeeds = parsed;
+      await this.plugin.saveSettings();
+      const normalized = formatCustomSpeeds(parsed);
+      textarea.value = normalized;
+      lastSavedText = normalized;
+      new Notice(t("noticeCustomSpeedsSaved"));
+    };
+
+    textarea.addEventListener("blur", () => {
+      void persist();
+    });
+    textarea.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) {
+        e.preventDefault();
+        void persist();
+        textarea.blur();
+      }
+    });
+
+    // 初始值若来自旧数据不合法（正常不会），立即显示并说明未保存。
+    validateInput();
+  }
+
+  /**
+   * 「按钮外观」的一行：背景透明度 / 悬停背景透明度。
    *
-   * 用 render 而不是 control：这两个滑块需要**实时**更新 CSS 变量
+   * 用 render 而不是 control：滑块需要**实时**更新 CSS 变量
    * （--mse-btn-opacity / --mse-btn-hover-opacity），
    * 而声明式的 slider 控件没有「拖动中」回调。
    *
-   * 注意：这里的 Setting 由框架创建（render 回调收到的是现成的 Setting），
-   * 所以要把滑块**挂到它上面**，不能再 new 一个 Setting 塞进去 ——
-   * 那会造成 Setting 嵌套 Setting 的异常布局。
+   * 两个滑块现在各占一个普通设置行（名称左、控件右），
+   * 不再嵌在自绘子标题和嵌套 Setting 里；因此它们默认进入设置搜索。
    */
-  private renderAppearanceGroup(setting: Setting): void {
-    setting.settingEl.addClass("mse-appearance-group");
-    // 自定义块占满整行：清掉默认的名称与描述，
-    // 标题由 `group.heading` 提供，说明文字由下面两个子 Setting 各自提供。
-    // 命令式路径是「heading 行 + 两个 slider 行」，这里保持一致。
-    setting.infoEl.empty();
+  private renderOpacityRow(
+    setting: Setting,
+    settingKey: "buttonOpacity" | "buttonHoverOpacity"
+  ): void {
     // CSS 变量必须在渲染时初始化，否则用户拿不到自己设的透明度。
     this.applyOpacityVariables();
-
-    // 声明式 API 没有「组内子标题」这个概念，所以在块里自己画一行。
-    new Setting(setting.controlEl)
-      .setName(t("headingButtonAppearance"))
-      .setHeading()
-      .setClass("mse-settings-subheading");
-
-    const bgSetting = new Setting(setting.controlEl)
-      .setName(t("labelBgOpacity"))
-      .setDesc(t("descBgOpacity"));
     this.attachOpacitySlider(
-      bgSetting,
-      this.plugin.settings.buttonOpacity,
-      "buttonOpacity",
+      setting,
+      this.plugin.settings[settingKey],
+      settingKey,
       (v) => {
-        this.plugin.settings.buttonOpacity = v;
-        this.applyOpacityVariables();
-      }
-    );
-
-    const hoverSetting = new Setting(setting.controlEl)
-      .setName(t("labelHoverOpacity"))
-      .setDesc(t("descHoverOpacity"));
-    this.attachOpacitySlider(
-      hoverSetting,
-      this.plugin.settings.buttonHoverOpacity,
-      "buttonHoverOpacity",
-      (v) => {
-        this.plugin.settings.buttonHoverOpacity = v;
+        this.plugin.settings[settingKey] = v;
         this.applyOpacityVariables();
       }
     );
@@ -510,13 +589,25 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
   private renderButtonListBlock(setting: Setting): void {
     setting.setClass("mse-button-list-block");
     // 自定义块要占满整行，所以清掉默认的名称与描述 ——
-    // 分组标题由 `group.heading` 提供（Obsidian 自己渲染成 <h3>），
     // 说明文字画进正文区的 footer 行。
     setting.infoEl.empty();
     const container = setting.controlEl.createDiv({ cls: "mse-button-list-wrap" });
     // 让「重置」按钮能只刷新列表（container 必须在渲染时登记）。
     this.buttonListContainer = container;
     this.renderButtonList(container);
+  }
+
+  private buttonDescription(id: ButtonId): string {
+    switch (id) {
+      case "skipBack":
+        return t("btnSkipBackDesc", { seconds: this.plugin.settings.skipSeconds });
+      case "skipForward":
+        return t("btnSkipFwdDesc", { seconds: this.plugin.settings.skipSeconds });
+      case "holdSpeed":
+        return t("btnTempSpeedDesc");
+      case "playPause":
+        return t("btnPlayPauseDesc");
+    }
   }
 
   /**
@@ -535,7 +626,6 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
       ButtonId,
       { up: HTMLButtonElement; down: HTMLButtonElement }
     > = new Map();
-    const rowToggles: Map<ButtonId, HTMLInputElement> = new Map();
     const order = this.plugin.settings.buttonOrder;
 
     for (let rowIndex = 0; rowIndex < order.length; rowIndex++) {
@@ -545,27 +635,34 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
 
       const row = list.createDiv({
         cls: "mse-button-order-row",
-        attr: { "data-button-id": id, draggable: "true" },
+        attr: { "data-button-id": id },
       });
+      const toggleId = `mse-button-toggle-${id}`;
       const handle = row.createSpan({
         cls: "mse-button-order-handle",
-        text: "≡",
+        attr: { "aria-hidden": "true", draggable: "true" },
       });
-      handle.setAttr("aria-hidden", "true");
+      setIcon(handle, "grip-vertical");
 
-      const copy = row.createDiv({ cls: "mse-button-order-copy" });
+      const copy = row.createEl("label", {
+        cls: "mse-button-order-copy",
+        attr: { for: toggleId },
+      });
       copy.createSpan({ text: meta.name, cls: "mse-button-order-label" });
-      copy.createSpan({ text: meta.description, cls: "mse-button-order-desc" });
+      copy.createSpan({
+        text: this.buttonDescription(id),
+        cls: "mse-button-order-desc",
+      });
 
       const moveWrap = row.createDiv({ cls: "mse-button-order-move" });
       const upBtn = moveWrap.createEl("button", {
         cls: "mse-order-btn mse-order-up",
-        text: "↑",
         attr: {
           type: "button",
           "aria-label": t("moveUpAria", { name: meta.name }),
         },
       });
+      setIcon(upBtn, "chevron-up");
       upBtn.disabled = rowIndex === 0;
       upBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -573,12 +670,12 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
       });
       const downBtn = moveWrap.createEl("button", {
         cls: "mse-order-btn mse-order-down",
-        text: "↓",
         attr: {
           type: "button",
           "aria-label": t("moveDownAria", { name: meta.name }),
         },
       });
+      setIcon(downBtn, "chevron-down");
       downBtn.disabled = rowIndex === order.length - 1;
       downBtn.addEventListener("click", (e) => {
         e.stopPropagation();
@@ -586,10 +683,17 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
       });
       orderMoves.set(id, { up: upBtn, down: downBtn });
 
-      const toggle = row.createEl("input", {
+      // 44×44 触控区包住原生复选框（复选框本身保持原生 18px 视觉）。
+      const toggleHit = row.createEl("label", {
+        cls: "mse-button-order-toggle-hit",
+      });
+      const toggle = toggleHit.createEl("input", {
         type: "checkbox",
         cls: "mse-button-order-toggle",
-        attr: { "aria-label": t("enableBtnAria", { name: meta.name }) },
+        attr: {
+          id: toggleId,
+          "aria-label": t("enableBtnAria", { name: meta.name }),
+        },
       });
       toggle.checked = this.plugin.settings.enabledButtons[id];
       this.applyButtonRowState(row, toggle.checked);
@@ -599,7 +703,8 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
         void this.onButtonToggleChanged(id, toggle, row);
       });
 
-      row.addEventListener("dragstart", (e) => {
+      // 只有左侧手柄是拖拽入口；整行不再是抓手，避免在复选框/排序按钮上误触拖拽。
+      handle.addEventListener("dragstart", (e) => {
         dragSrcId = id;
         row.classList.add("mse-dragging");
         if (e.dataTransfer) {
@@ -607,7 +712,7 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
           e.dataTransfer.setData("text/plain", id);
         }
       });
-      row.addEventListener("dragend", () => {
+      handle.addEventListener("dragend", () => {
         row.classList.remove("mse-dragging");
         dragSrcId = null;
         list.querySelectorAll(".mse-drag-over").forEach((el) =>
@@ -637,33 +742,46 @@ export class MediaSpeedEnhancerSettingTab extends PluginSettingTab {
       });
 
       orderRows.set(id, row);
-      rowToggles.set(id, toggle);
     }
 
-    // 列表底部：简短提示 + 标准化的"重置"按钮（用 Setting.addButton 渲染，
-    // 与 Obsidian 核心插件的 "查看 / 删除" 按钮保持一致风格）。
-    const footer = new Setting(container)
-      .setName(t("dragHint"))
-      .addButton((btn) =>
-        btn
-          .setButtonText(t("reset"))
-          .onClick(async () => {
-            this.plugin.settings.buttonOrder = BUTTON_META.map((b) => b.id);
-            this.plugin.settings.enabledButtons = Object.fromEntries(
-              BUTTON_META.map((b) => [b.id, b.defaultEnabled])
-            ) as Record<ButtonId, boolean>;
-            await this.plugin.saveSettings();
-            await this.plugin.refreshAllToolbars();
-            // 仅刷新列表 + 依赖项状态，避免触发整页重建导致滚动复位。
-            if (this.buttonListContainer) {
-              this.renderButtonList(this.buttonListContainer);
-            }
-            // 按钮开关会改变若干 control 的 disabled 谓词，
-            // 必须让框架重新求值。不调用的话，「按住倍速」关掉后
-            // 「临时倍速」这一项仍然是可编辑的。
-            this.refreshDomState();
-          })
-      );
+    // 列表底部：与列表同属一张卡片；两次点击确认，3 秒无操作复原。
+    const footerWrap = list.createDiv({ cls: "mse-button-order-footer" });
+    const footer = new Setting(footerWrap).setName(t("dragHint"));
+    let resetArmed = false;
+    let resetTimer: number | null = null;
+    footer.addButton((btn) => {
+      const disarm = () => {
+        resetArmed = false;
+        if (resetTimer !== null) {
+          window.clearTimeout(resetTimer);
+          resetTimer = null;
+        }
+        btn.setButtonText(t("reset"));
+      };
+      btn.setButtonText(t("reset")).onClick(async () => {
+        if (!resetArmed) {
+          resetArmed = true;
+          btn.setButtonText(t("confirmReset"));
+          resetTimer = window.setTimeout(disarm, 3000);
+          return;
+        }
+        disarm();
+        this.plugin.settings.buttonOrder = BUTTON_META.map((b) => b.id);
+        this.plugin.settings.enabledButtons = Object.fromEntries(
+          BUTTON_META.map((b) => [b.id, b.defaultEnabled])
+        ) as Record<ButtonId, boolean>;
+        await this.plugin.saveSettings();
+        await this.plugin.refreshAllToolbars();
+        // 仅刷新列表 + 依赖项状态，避免触发整页重建导致滚动复位。
+        if (this.buttonListContainer) {
+          this.renderButtonList(this.buttonListContainer);
+        }
+        // 按钮开关会改变若干 control 的 disabled 谓词，
+        // 必须让框架重新求值。不调用的话，「按住临时加速」关掉后
+        // 「临时加速倍数」这一项仍然是可编辑的。
+        this.refreshDomState();
+      });
+    });
     // 隐藏 footer 的左侧文字由 CSS 完成（.mse-footer-row .setting-item-info），
     // 让"重置"按钮单独呈现
     footer.settingEl.classList.add("mse-footer-row");

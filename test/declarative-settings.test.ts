@@ -18,6 +18,7 @@ import { describe, it, expect } from "vitest";
 import { MediaSpeedEnhancerSettingTab, DEFAULT_SETTINGS } from "../settings";
 import { t } from "../i18n";
 import type MediaSpeedEnhancerPlugin from "../main";
+import { FakeSetting } from "./helpers/setting-dom";
 import {
 	DEFAULT_CUSTOM_SPEEDS,
 	MIN_DURATION_MAX,
@@ -95,11 +96,12 @@ describe("getSettingDefinitions / 结构", () => {
 		expect(defs.length).toBeGreaterThan(0);
 	});
 
-	it("每个分组都有 heading，且 heading 不是插件名", () => {
+	it("第一个分组不加标题，其余分组有 heading 且不是插件名", () => {
 		const { tab } = makeTab();
 		const groups = flatten(tab.getSettingDefinitions());
 		expect(groups.length).toBeGreaterThan(0);
-		for (const g of groups) {
+		expect(groups[0].heading).toBeFalsy();
+		for (const g of groups.slice(1)) {
 			expect(g.heading).toBeTruthy();
 			// 商店审查的 Error：设置标题里不要包含插件名
 			expect(g.heading).not.toContain("Media Speed Enhancer");
@@ -142,39 +144,62 @@ describe("getSettingDefinitions / 结构", () => {
 });
 
 describe("getSettingDefinitions / 控件参数与命令式路径一致", () => {
-	it("tempSpeed 的 number 控件带正确的 min/max/step", () => {
+	it("tempSpeed 的 number 控件带 step 且由插件 validate 统一报范围+步长", () => {
 		const { tab } = makeTab();
 		const item = findItem(tab, t("labelTempSpeed"));
 		expect(item).toBeTruthy();
 		const control = item!.control as {
 			type: string;
-			min: number;
-			max: number;
 			step: number;
+			min?: number;
+			max?: number;
+			validate: (v: number) => string | void;
 		};
 		expect(control.type).toBe("number");
-		expect(control.min).toBe(SPEED_MIN);
-		expect(control.max).toBe(SPEED_MAX);
 		expect(control.step).toBe(0.25);
+		// 不再把 min/max 交给框架（框架只会报「至多为 4」），统一由 validate 报完整文案
+		expect(control.min).toBeUndefined();
+		expect(control.max).toBeUndefined();
+		const message = control.validate(SPEED_MAX + 1);
+		expect(typeof message).toBe("string");
+		expect(message).toContain(String(SPEED_MIN));
+		expect(message).toContain(String(SPEED_MAX));
+		expect(message).toContain("0.25");
 	});
 
-	it("skipSeconds 的 number 控件带正确的 min/max", () => {
+	it("skipSeconds 的 validate 同时覆盖上下限", () => {
 		const { tab } = makeTab();
 		const item = findItem(tab, t("labelSkipSeconds"));
 		expect(item).toBeTruthy();
-		const control = item!.control as { min: number; max: number };
-		expect(control.min).toBe(SKIP_MIN);
-		expect(control.max).toBe(SKIP_MAX);
+		const control = item!.control as {
+			min?: number;
+			max?: number;
+			validate: (v: number) => string | void;
+		};
+		expect(control.min).toBeUndefined();
+		expect(control.max).toBeUndefined();
+		expect(control.validate(SKIP_MIN - 1)).toContain(String(SKIP_MIN));
+		expect(control.validate(SKIP_MAX + 1)).toContain(String(SKIP_MAX));
 	});
 
-	it("minDurationSeconds 的 number 控件带正确的 min/max", () => {
+	it("minDurationSeconds 的 validate 同时覆盖上下限", () => {
 		const { tab } = makeTab();
 		const item =
 			findItem(tab, t("labelMinDurationSeconds"));
 		expect(item).toBeTruthy();
-		const control = item!.control as { min: number; max: number };
-		expect(control.min).toBe(MIN_DURATION_MIN);
-		expect(control.max).toBe(MIN_DURATION_MAX);
+		const control = item!.control as {
+			min?: number;
+			max?: number;
+			validate: (v: number) => string | void;
+		};
+		expect(control.min).toBeUndefined();
+		expect(control.max).toBeUndefined();
+		expect(control.validate(MIN_DURATION_MIN - 1)).toContain(
+			String(MIN_DURATION_MIN)
+		);
+		expect(control.validate(MIN_DURATION_MAX + 1)).toContain(
+			String(MIN_DURATION_MAX)
+		);
 	});
 });
 
@@ -286,5 +311,75 @@ describe("validate / 越界提示", () => {
 		};
 		expect(typeof control.validate(99)).toBe("string");
 		expect(typeof control.validate(Number.NaN)).toBe("string");
+	});
+
+	it("自定义倍速列表渲染整宽 textarea，输入时列出全部非法行并提示未保存", () => {
+		const { tab } = makeTab({ customSpeeds: [1, 1.5, 2] });
+		const item = findItem(tab, t("labelCustomSpeeds"))!;
+		expect(item.render).toBeTypeOf("function");
+		const setting = new FakeSetting();
+		(item.render as (s: unknown) => void)(setting);
+		const textarea = setting.controlEl.querySelector(
+			".mse-custom-speeds-input"
+		);
+		expect(textarea).toBeTruthy();
+		expect(textarea!.attrs.rows).toBe("15");
+		expect(textarea!.value).toBe(formatCustomSpeeds([1, 1.5, 2]));
+
+		textarea!.value = "1\nabc\n9";
+		textarea!.trigger("input");
+		const errorEl = setting.controlEl.querySelector(
+			".mse-custom-speeds-error"
+		);
+		expect(errorEl).toBeTruthy();
+		expect(errorEl!.hasClass("mse-custom-speeds-error--visible")).toBe(true);
+		expect(errorEl!.text).toContain("abc");
+		expect(errorEl!.text).toContain("9");
+		expect(errorEl!.text.toLowerCase()).toContain("not saved");
+		expect(textarea!.getAttribute("aria-invalid")).toBe("true");
+	});
+
+	it("自定义倍速列表合法输入在离开输入框后保存并提示；非法输入不保存", async () => {
+		const { tab, settings, saved } = makeTab({ customSpeeds: [1] });
+		const item = findItem(tab, t("labelCustomSpeeds"))!;
+		const setting = new FakeSetting();
+		(item.render as (s: unknown) => void)(setting);
+		const textarea = setting.controlEl.querySelector(
+			".mse-custom-speeds-input"
+		)!;
+		const errorEl = setting.controlEl.querySelector(
+			".mse-custom-speeds-error"
+		)!;
+
+		textarea.value = "abc\n9";
+		textarea.trigger("input");
+		textarea.trigger("blur");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(settings.customSpeeds).toEqual([1]);
+		expect(saved.length).toBe(0);
+		expect(errorEl.hasClass("mse-custom-speeds-error--visible")).toBe(true);
+
+		textarea.value = "2\n1";
+		textarea.trigger("input");
+		expect(errorEl.hasClass("mse-custom-speeds-error--visible")).toBe(false);
+		textarea.trigger("blur");
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		expect(settings.customSpeeds).toEqual([1, 2]);
+		expect(saved.length).toBe(1);
+		expect(textarea.value).toBe("1\n2");
+	});
+});
+
+describe("getSettingDefinitions / 按钮外观与搜索", () => {
+	it("两个透明度滑块是独立设置行，且可被设置搜索找到", () => {
+		const { tab } = makeTab();
+		const bg = findItem(tab, t("labelBgOpacity"));
+		const hover = findItem(tab, t("labelHoverOpacity"));
+		expect(bg).toBeTruthy();
+		expect(hover).toBeTruthy();
+		expect(bg!.searchable).not.toBe(false);
+		expect(hover!.searchable).not.toBe(false);
+		expect(bg!.render).toBeTypeOf("function");
+		expect(hover!.render).toBeTypeOf("function");
 	});
 });
