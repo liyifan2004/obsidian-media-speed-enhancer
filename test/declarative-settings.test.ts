@@ -95,11 +95,12 @@ describe("getSettingDefinitions / 结构", () => {
 		expect(defs.length).toBeGreaterThan(0);
 	});
 
-	it("每个分组都有 heading，且 heading 不是插件名", () => {
+	it("第一个分组不加标题，其余分组有 heading 且不是插件名", () => {
 		const { tab } = makeTab();
 		const groups = flatten(tab.getSettingDefinitions());
 		expect(groups.length).toBeGreaterThan(0);
-		for (const g of groups) {
+		expect(groups[0].heading).toBeFalsy();
+		for (const g of groups.slice(1)) {
 			expect(g.heading).toBeTruthy();
 			// 商店审查的 Error：设置标题里不要包含插件名
 			expect(g.heading).not.toContain("Media Speed Enhancer");
@@ -286,5 +287,37 @@ describe("validate / 越界提示", () => {
 		};
 		expect(typeof control.validate(99)).toBe("string");
 		expect(typeof control.validate(Number.NaN)).toBe("string");
+	});
+
+	it("自定义倍速列表 textarea 有 15 行，并能按行给出非法输入提示", () => {
+		const { tab } = makeTab();
+		const item = findItem(tab, t("labelCustomSpeeds"))!;
+		const control = item.control as {
+			type: string;
+			rows: number;
+			validate: (v: string) => string | void;
+		};
+		expect(control.type).toBe("textarea");
+		expect(control.rows).toBe(15);
+		expect(control.validate("1\n2.5\n3")).toBeUndefined();
+		const message = control.validate("1\nabc\n3");
+		expect(typeof message).toBe("string");
+		expect(message).toContain("2");
+		expect(message).toContain("abc");
+		expect(typeof control.validate("")).toBe("string");
+	});
+});
+
+describe("getSettingDefinitions / 按钮外观与搜索", () => {
+	it("两个透明度滑块是独立设置行，且可被设置搜索找到", () => {
+		const { tab } = makeTab();
+		const bg = findItem(tab, t("labelBgOpacity"));
+		const hover = findItem(tab, t("labelHoverOpacity"));
+		expect(bg).toBeTruthy();
+		expect(hover).toBeTruthy();
+		expect(bg!.searchable).not.toBe(false);
+		expect(hover!.searchable).not.toBe(false);
+		expect(bg!.render).toBeTypeOf("function");
+		expect(hover!.render).toBeTypeOf("function");
 	});
 });

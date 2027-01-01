@@ -19,6 +19,14 @@ export class App {
 	workspace!: unknown;
 }
 
+/**
+ * setIcon 桩：把 lucide 图标名写到 data-icon 属性上，方便测试断言
+ * 「这里用的是 lucide 图标而不是文本字符」。
+ */
+export function setIcon(parent: HTMLElement, iconId: string): void {
+	parent.setAttribute("data-icon", iconId);
+}
+
 export class Plugin {
 	app!: App;
 	manifest!: unknown;

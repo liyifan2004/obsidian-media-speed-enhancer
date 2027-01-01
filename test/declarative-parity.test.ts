@@ -169,7 +169,7 @@ describe("声明式设置守卫", () => {
           );
         };
 
-      const item = findItem(tab, t("headingButtonAppearance"))!;
+      const item = findItem(tab, t("labelBgOpacity"))!;
       const render = item.render as (s: unknown) => void;
       render(new FakeSetting());
 

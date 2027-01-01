@@ -65,6 +65,34 @@ describe("按钮排序 / 键盘与触摸可达", () => {
     }
   });
 
+  it("排序与拖拽图标使用 lucide（setIcon），不是文本字符", () => {
+    const { setting } = renderList();
+    const handles = setting.controlEl.querySelectorAll(".mse-button-order-handle");
+    const ups = setting.controlEl.querySelectorAll(".mse-order-up");
+    const downs = setting.controlEl.querySelectorAll(".mse-order-down");
+    expect(handles.length).toBe(DEFAULT_SETTINGS.buttonOrder.length);
+    for (const h of handles) {
+      expect(h.getAttribute("data-icon")).toBe("grip-vertical");
+      expect(h.text).toBe("");
+    }
+    for (const b of ups) expect(b.getAttribute("data-icon")).toBe("chevron-up");
+    for (const b of downs) expect(b.getAttribute("data-icon")).toBe("chevron-down");
+  });
+
+  it("复选框有 44px 触控包装区，且整行文字 label 关联同一个复选框", () => {
+    const { setting } = renderList();
+    const hits = setting.controlEl.querySelectorAll(".mse-button-order-toggle-hit");
+    const toggles = setting.controlEl.querySelectorAll(".mse-button-order-toggle");
+    const copies = setting.controlEl.querySelectorAll(".mse-button-order-copy");
+    expect(hits.length).toBe(DEFAULT_SETTINGS.buttonOrder.length);
+    expect(copies.length).toBe(DEFAULT_SETTINGS.buttonOrder.length);
+    for (let i = 0; i < toggles.length; i++) {
+      const id = toggles[i].getAttribute("id");
+      expect(id).toBeTruthy();
+      expect(copies[i].getAttribute("for")).toBe(id);
+    }
+  });
+
   it("到边界时对应方向按钮 disabled", () => {
     const { setting } = renderList();
     const ups = setting.controlEl.querySelectorAll(".mse-order-up");

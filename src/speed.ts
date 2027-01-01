@@ -96,6 +96,39 @@ export function formatCustomSpeeds(speeds: readonly number[]): string {
   return speeds.map((s) => s.toString()).join('\n');
 }
 
+export interface CustomSpeedInputError {
+  kind: "empty" | "invalid";
+  /** 1 起始的行号（仅 kind === "invalid" 时存在） */
+  line?: number;
+  /** 出错的原始行文本（仅 kind === "invalid" 时存在） */
+  value?: string;
+}
+
+/**
+ * 校验自定义倍速列表的原始文本，返回第一条错误。
+ *
+ * 用于设置页 textarea 的 `validate`：非法行不再被静默丢弃，
+ * 而是在输入框下方直接指出「第几行、什么值」。
+ */
+export function findCustomSpeedsError(
+  input: string
+): CustomSpeedInputError | null {
+  let validCount = 0;
+  let lineNumber = 0;
+  for (const lineRaw of input.split(/\r?\n/)) {
+    lineNumber++;
+    const line = lineRaw.trim();
+    if (!line) continue;
+    const value = Number(line);
+    if (!Number.isFinite(value) || !isValidSpeed(value)) {
+      return { kind: "invalid", line: lineNumber, value: line };
+    }
+    validCount++;
+  }
+  if (validCount === 0) return { kind: "empty" };
+  return null;
+}
+
 /**
  * 倍速格式化 — 保留至少 1 位小数，让 1.0 显示为 "1.0"（与 "×" 组合为 "1.0×"）。
  * 例如：1.0 → "1.0"，1.25 → "1.25"，0.5 → "0.5"，3 → "3.0"
